@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import html
 import logging
+import uuid
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -33,6 +34,7 @@ from app.playbook import (
 from app.playbook import engine as engine_module
 from app.playbook import pause as playbook_pause
 from app.playbook.alert_trigger import AlertLookupError, alert_context_from_row, fetch_alert_row
+from app.playbook.engine import RunStatus
 from app.playbook.nl_drafter import _validate_against_schema
 from app.security.tenant_scope import (
     TenantPrincipal,
@@ -427,10 +429,54 @@ async def _execute_and_update(
 ) -> None:
     """Background task: overwrite placeholder with real run."""
     engine = PlaybookEngine()
-    pr = await engine.run(playbook, context, dry_run=dry_run)
-    # Preserve the pre-allocated run_id
-    pr.run_id = run_id
+    # The id is handed to the engine, not patched on afterwards: a run that
+    # pauses writes it to the pause row, and the resume finds the caller's
+    # run by it.
+    pr = await engine.run(playbook, context, dry_run=dry_run, resume_run_id=run_id)
     _remember(tenant_id, pr)
+
+
+# ---------------------------------------------------------------------------
+# Approval decisions
+# ---------------------------------------------------------------------------
+
+
+@router.post("/approvals/{approval_id}/resume", summary="Continue the run waiting on a decided approval", status_code=202)
+async def resume_approval(approval_id: uuid.UUID, principal: ScopedPrincipal, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """Called by the API once ``/approvals/{id}/decide`` has recorded a verdict.
+
+    Service callers only. The body carries no verdict because none would be
+    believed: it is read from the approval row. An approval with no waiting
+    run, or none decided yet, answers 202 with ``resuming: false``, so a
+    repeated call is harmless.
+    """
+    if not principal.delegated:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="this route is for the API service")
+    tenant_id = str(scoped_tenant_or_403(principal, None))
+    decided = await playbook_pause.decided_approvals(approval_id=str(approval_id), tenant_id=tenant_id, limit=1)
+    if not decided:
+        return {"resuming": False}
+    background_tasks.add_task(_resume_approval_in_background, decided[0])
+    return {"resuming": decided[0].approved}
+
+
+async def _resume_approval_in_background(decided: playbook_pause.DecidedPause) -> None:
+    pause = decided.pause
+    run = await engine_module.resume_after_approval(
+        approval_id=str(pause.approval_id),
+        tenant_id=pause.tenant_id,
+        approved=decided.approved,
+        decided_by=decided.decided_by,
+        comment=decided.comment,
+    )
+    if run is not None:
+        _remember_resumed(run)
+        return
+    owned = _runs.get(pause.run_id)
+    if not decided.approved and owned is not None and owned.tenant_id == pause.tenant_id:
+        # Otherwise /runs reports the denied run as paused indefinitely.
+        owned.run.status = RunStatus.CANCELLED
+        owned.run.error = "approval denied"
 
 
 # ---------------------------------------------------------------------------

@@ -259,6 +259,71 @@ async def find_waiting(*, approval_id: str, tenant_id: str) -> Pause | None:
     return _row_to_pause(row)
 
 
+@dataclass(frozen=True)
+class DecidedPause:
+    """A run still waiting on an approval that a person has already decided."""
+
+    pause: Pause
+    approved: bool
+    decided_by: str
+    comment: str
+
+
+async def decided_approvals(*, approval_id: str | None = None, tenant_id: str | None = None, limit: int = 50) -> list[DecidedPause]:
+    """Approval pauses whose ``agent_approvals`` row carries a verdict.
+
+    The verdict is read from the row, never taken from whoever asks for the
+    resume. A caller can say "look at this approval"; it cannot say
+    "this was approved".
+
+    With no arguments this is the sweeper's pass and deliberately
+    cross-tenant, for the reason ``due_waits`` is. The join requires both
+    rows to name the same tenant either way. Read-only:
+    ``resolve`` claims one row at a time, so racing callers resume once.
+    """
+    pool = await _pool()
+    if pool is None:
+        return []
+    columns = ", ".join(f"p.{name.strip()}" for name in _PAUSE_COLUMNS.split(","))
+    try:
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT {columns},
+                       a.status AS approval_status,
+                       a.decided_by_id AS approval_decided_by,
+                       a.decision_comment AS approval_comment
+                  FROM aisoc_playbook_pauses p
+                  JOIN agent_approvals a
+                    ON a.id = p.approval_id
+                   AND a.tenant_id = p.tenant_id
+                 WHERE p.status = 'waiting'
+                   AND p.kind = 'approval'
+                   AND p.expires_at > NOW()
+                   AND a.status IN ('approved', 'denied')
+                   AND ($1::uuid IS NULL OR p.approval_id = $1::uuid)
+                   AND ($2::uuid IS NULL OR p.tenant_id = $2::uuid)
+                 ORDER BY a.decided_at
+                 LIMIT $3
+                """,
+                approval_id,
+                tenant_id,
+                limit,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("playbook_pause: decided-approval lookup failed: %s", exc)
+        return []
+    return [
+        DecidedPause(
+            pause=_row_to_pause(row),
+            approved=row["approval_status"] == "approved",
+            decided_by=str(row["approval_decided_by"] or ""),
+            comment=str(row["approval_comment"] or ""),
+        )
+        for row in rows
+    ]
+
+
 def _row_to_pause(row: Any) -> Pause:
     def _json(value: Any, default: Any) -> Any:
         if value is None:

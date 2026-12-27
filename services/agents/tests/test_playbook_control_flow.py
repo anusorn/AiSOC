@@ -570,6 +570,10 @@ class TestWaitsAreActuallyResumed:
             called.append("verify")
             return []
 
+        async def _approvals(**kwargs: Any) -> list[str]:
+            called.append("approvals")
+            return []
+
         async def _expire(**kwargs: Any) -> list[dict[str, Any]]:
             called.append("expire")
             return []
@@ -579,6 +583,7 @@ class TestWaitsAreActuallyResumed:
             return []
 
         monkeypatch.setattr(engine_mod, "resume_due_waits", _resume)
+        monkeypatch.setattr(engine_mod, "resume_decided_approvals", _approvals)
         monkeypatch.setattr(engine_mod, "resume_due_verifications", _verifications)
         monkeypatch.setattr(engine_mod.playbook_pause, "expire_due_returning", _expire)
         monkeypatch.setattr(engine_mod, "run_timeout_outcomes", _timeouts)
@@ -595,8 +600,8 @@ class TestWaitsAreActuallyResumed:
         # outcomes act on what it handed back. A separate read could only
         # come after the rows stopped being `waiting`, and would find
         # nothing. Asserted as a position because that is the property.
-        assert called == ["resume", "verify", "expire", "timeouts"]
-        assert counts == {"resumed": 1, "verifications": 0, "timeout_outcomes": 0, "expired": 0}
+        assert called == ["resume", "approvals", "verify", "expire", "timeouts"]
+        assert counts == {"resumed": 1, "approvals": 0, "verifications": 0, "timeout_outcomes": 0, "expired": 0}
 
     async def test_the_sweeper_survives_a_failing_pass(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A sweeper that dies on one bad pass stops resuming everything."""

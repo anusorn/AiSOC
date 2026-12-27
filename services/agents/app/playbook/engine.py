@@ -1073,6 +1073,28 @@ async def resume_after_approval(
     return await PlaybookEngine().resume(playbook, pause)
 
 
+async def resume_decided_approvals(*, limit: int = 50) -> list[str]:
+    """Continue every run whose approval has been decided. Returns the run ids.
+
+    Driven by ``app.playbook.sweeper``. The API asks for the resume as soon
+    as it records a decision; this pass covers a request that was lost, an
+    agents service that was down at the time, and any other code that
+    decides an approval by writing the row.
+    """
+    resumed: list[str] = []
+    for decided in await playbook_pause.decided_approvals(limit=limit):
+        run = await resume_after_approval(
+            approval_id=str(decided.pause.approval_id),
+            tenant_id=decided.pause.tenant_id,
+            approved=decided.approved,
+            decided_by=decided.decided_by,
+            comment=decided.comment,
+        )
+        if run is not None:
+            resumed.append(run.run_id)
+    return resumed
+
+
 async def resume_wait(*, resume_token: str) -> PlaybookRun | None:
     """Continue a run suspended at a ``wait`` step.
 
@@ -2131,6 +2153,7 @@ class PlaybookEngine:
             # the realtime stream and the ledger rather than appearing as
             # a second, unrelated one that starts halfway through.
             pr.run_id = resume_run_id
+            pr.context["_run_id"] = resume_run_id
         if resume_results:
             pr.step_results = list(resume_results)
         pr.started_at = datetime.now(UTC).isoformat()

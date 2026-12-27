@@ -71,6 +71,9 @@ async def sweep_once() -> dict[str, int]:
     from app.playbook import pause as playbook_pause
 
     resumed = await engine.resume_due_waits()
+    # Also before `expire_due`: a run approved just inside its deadline
+    # should continue, not expire in the same tick.
+    approvals = await engine.resume_decided_approvals()
     # Depth 5.4. A verification's deadline does not mean "give up": at the
     # user stage it escalates to the manager and the run stays suspended,
     # and only at the manager stage does it resume with `timed_out`. Swept
@@ -87,16 +90,19 @@ async def sweep_once() -> dict[str, int]:
     # default, so every existing playbook is unaffected.
     expired = await playbook_pause.expire_due_returning()
     timeouts = await engine.run_timeout_outcomes(expired)
-    if resumed or verifications or expired or timeouts:
+    if resumed or approvals or verifications or expired or timeouts:
         logger.info(
-            "playbook_sweeper: resumed %d wait(s), finished %d verification(s), ran %d timeout outcome(s), expired %d pause(s)",
+            "playbook_sweeper: resumed %d wait(s) and %d approval(s), finished %d verification(s), "
+            "ran %d timeout outcome(s), expired %d pause(s)",
             len(resumed),
+            len(approvals),
             len(verifications),
             len(timeouts),
             len(expired),
         )
     return {
         "resumed": len(resumed),
+        "approvals": len(approvals),
         "verifications": len(verifications),
         "timeout_outcomes": len(timeouts),
         "expired": len(expired),

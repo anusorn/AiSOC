@@ -29,6 +29,7 @@ Endpoints
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -39,7 +40,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.deps import AuthUser, require_permission
+from app.api.v1.deps import SERVICE_TENANT_HEADER, AuthUser, require_permission
 from app.core.config import settings
 from app.db.rls import TenantDBSession
 from app.models.responder import AgentApproval
@@ -560,9 +561,10 @@ async def decide_approval(
     await db.commit()
     await db.refresh(row)
 
-    # Notify the agents service (and any other listener) so the run can
-    # resume — fire-and-forget pattern matches the rest of the surface.
+    # Realtime tells the console and the phone. It does not wake a paused
+    # playbook, so the agents service is asked separately.
     await _notify_realtime(row, event="approval_decided")
+    await _resume_playbook_run(row)
 
     if dispatch.get("state") == _DISPATCH_FAILED:
         # The decision is durable and the operator is told the truth: their
@@ -865,6 +867,32 @@ async def create_undo_approval(
     await db.commit()
     await db.refresh(row)
     return row
+
+
+async def _resume_playbook_run(row: AgentApproval) -> None:
+    """Ask the agents service to continue the playbook run waiting on *row*.
+
+    Best effort. The decision is already committed and the agents service's
+    sweeper finds decided approvals on its own, so a failure here delays the
+    run by up to one sweep instead of losing it.
+    """
+    if not (row.requested_by or "").startswith("playbook:"):
+        return
+    base = (os.getenv("AGENTS_SERVICE_URL") or os.getenv("AGENTS_API_URL") or "http://agents:8084").rstrip("/")
+    headers = {SERVICE_TENANT_HEADER: str(row.tenant_id)}
+    token = (os.getenv("AISOC_AGENTS_SERVICE_TOKEN") or os.getenv("AISOC_SERVICE_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+            response = await client.post(f"{base}/api/v1/playbooks/approvals/{row.id}/resume", headers=headers)
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "Could not ask agents to resume the playbook run; its sweeper will: %s",
+            exc,
+            extra={"approval_id": str(row.id)},
+        )
 
 
 async def _notify_realtime(row: AgentApproval, *, event: str) -> None:
