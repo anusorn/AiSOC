@@ -116,6 +116,11 @@ class TestTheRefreshDecision:
         assert "not contacting a registry" in out
         assert "compose pull" not in out, f"AISOC_PULL_POLICY=never still pulled:\n{out}"
 
+    def test_the_modified_version_is_built_not_pulled(self) -> None:
+        out = _run_refresh({"AISOC_VERSION": "local-fixes", "AISOC_PULL_POLICY": ""})
+        assert "compose build" in out
+        assert "compose pull" not in out, f"a published image could replace the local changes:\n{out}"
+
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
 @pytest.mark.parametrize(("target", "profile"), [("up", ""), ("up-full", "--profile full ")], ids=["core", "full"])

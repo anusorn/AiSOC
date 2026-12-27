@@ -363,12 +363,19 @@ _llm_note:
 #     the operator just pulled, which is the point;
 #   * a pinned `AISOC_VERSION` skips it entirely and prints why;
 #   * `AISOC_PULL_POLICY=never` (also honoured by compose itself) skips it,
-#     for an air-gapped host that must never reach a registry.
+#     for an air-gapped host that must never reach a registry;
+#   * `AISOC_VERSION=local-fixes`, this branch's default, builds the images from
+#     the checkout. Nothing publishes that tag. Unchanged services come from the
+#     build cache. Built here rather than with `pull_policy: build`, which also
+#     rebuilds on every `compose run` and mixes the build log into its output.
 _refresh:
 	@version="$${AISOC_VERSION:-$$(sed -n 's/^AISOC_VERSION=//p' .env 2>/dev/null | tail -1)}"; \
 	version="$${version:-latest}"; \
 	policy="$${AISOC_PULL_POLICY:-$$(sed -n 's/^AISOC_PULL_POLICY=//p' .env 2>/dev/null | tail -1)}"; \
-	if [ "$$policy" = "never" ]; then \
+	if [ "$$version" = "local-fixes" ]; then \
+	  echo "AISOC_VERSION=$$version — building the images from this checkout."; \
+	  AISOC_BUILD_VERSION=$$(cat VERSION 2>/dev/null) $(COMPOSE) $(PROFILE_ARG) build; \
+	elif [ "$$policy" = "never" ]; then \
 	  echo "AISOC_PULL_POLICY=never — not contacting a registry; running whatever is local."; \
 	elif [ "$$version" = "latest" ] || [ "$$version" = "main" ] || [ "$$version" = "edge" ]; then \
 	  echo "AISOC_VERSION=$$version is a moving tag — refreshing images (pin a release to skip this)."; \
