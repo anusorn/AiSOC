@@ -73,3 +73,23 @@ def test_vulnerability_inventory_preserves_document_identity():
     assert finding is not None
     assert finding["external_id"] == "vulnerability-document"
     assert finding["hostname"] == "test-host-002"
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"srcip": "203.0.113.50", "dstuser": "root"}, ("203.0.113.50", None, "root")),
+        ({"srcip": "10.0.0.5", "dstip": "10.0.0.9", "srcuser": "eve"}, ("10.0.0.5", "10.0.0.9", "eve")),
+        ({"win": {"eventdata": {"ipAddress": "-", "targetUserName": "svc-sql"}}}, (None, None, "svc-sql")),
+        ({"win": {"eventdata": {"ipAddress": "2001:db8::1", "targetUserName": "-"}}}, ("2001:db8::1", None, None)),
+        ({"srcip": "bastion.example"}, (None, None, None)),
+        ({}, (None, None, None)),
+    ],
+)
+def test_the_event_names_its_addresses_and_account(data, expected):
+    hit = _hit("document-first", "2026-11-16T02:57:34.421Z")
+    hit["_source"]["data"] = data
+
+    event = WazuhConnector("https://wazuh.test.local:9200", "reader", "test-password").normalize(hit)
+
+    assert (event["src_ip"], event["dst_ip"], event["username"]) == expected

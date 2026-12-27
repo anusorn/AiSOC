@@ -45,6 +45,7 @@ API references
 from __future__ import annotations
 
 import base64
+import ipaddress
 from datetime import datetime
 from typing import Any
 
@@ -150,6 +151,27 @@ def _risk_from_level(level: int | float | str | None) -> float | None:
     except (TypeError, ValueError):
         return None
     return round(max(0.0, min(15.0, value)) / 15.0, 4)
+
+
+def _first_ip(*candidates: Any) -> str | None:
+    """The first candidate that parses as an IP address.
+
+    Windows writes ``-`` for a local logon and some decoders put a hostname
+    in ``srcip``; neither belongs in an address field.
+    """
+    for candidate in candidates:
+        try:
+            return str(ipaddress.ip_address(str(candidate).strip()))
+        except ValueError:
+            continue
+    return None
+
+
+def _first_text(*candidates: Any) -> str | None:
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip() not in ("", "-"):
+            return candidate.strip()
+    return None
 
 
 def _severity_from_level(level: int | float | str | None) -> str:
@@ -751,6 +773,11 @@ class WazuhConnector(BaseConnector):
         agent = source.get("agent") or {}
         data = source.get("data") or {}
 
+        win = data.get("win")
+        win_event = win.get("eventdata") if isinstance(win, dict) else None
+        if not isinstance(win_event, dict):
+            win_event = {}
+
         rule_level = rule.get("level", 0)
         rule_id = rule.get("id")
         rule_desc = rule.get("description") or "Wazuh alert"
@@ -794,6 +821,13 @@ class WazuhConnector(BaseConnector):
             "host": hostname,
             "agent_id": agent_id,
             "agent_ip": agent.get("ip"),
+            # The addresses and account the event is about, as opposed to the
+            # agent that reported it. Fusion fingerprints on them, so without
+            # them a second attacker tripping the same rule on the same host
+            # folded into the first one's alert and never appeared anywhere.
+            "src_ip": _first_ip(data.get("srcip"), data.get("src_ip"), win_event.get("ipAddress"), win_event.get("sourceIp")),
+            "dst_ip": _first_ip(data.get("dstip"), data.get("dest_ip"), win_event.get("destinationIp")),
+            "username": _first_text(data.get("dstuser"), win_event.get("targetUserName"), data.get("srcuser"), win_event.get("user")),
             "timestamp": timestamp,
             "mitre_techniques": mitre_techniques,
             "mitre_tactics": mitre_tactics,
