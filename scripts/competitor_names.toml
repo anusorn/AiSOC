@@ -145,6 +145,19 @@ names = ["Torq", "Tines", "Wazuh"]
 reason = "Generated from services/connectors/** and the connector-derived API models, which are already excused above. The spec is an artefact of that code, not an independent mention."
 
 [[allow]]
+paths = [
+  "Makefile",
+  "README.md",
+  "docs/wazuh-docker.md",
+  "infra/compose/docker-compose.wazuh.yml",
+  "infra/compose/wazuh/**",
+  "scripts/wazuh_stack.py",
+  "tests/test_wazuh_stack.py",
+]
+names = ["Wazuh"]
+reason = "The bundled Wazuh stack and the commands that start and connect it. An operator has to be told which product they are installing."
+
+[[allow]]
 paths = ["plugins/*/plugin.yaml"]
 names = ["Torq", "Tines", "Wazuh"]
 reason = "Marketplace plugin manifests, one per connector, mirroring the connector's schema()."

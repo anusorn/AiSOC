@@ -47,7 +47,12 @@ separately under [agent capabilities](/docs/concepts/capabilities).
 - A read-only **indexer user** with permission to search `wazuh-alerts-*` and
   the cluster permission `cluster:monitor/health` for **Test connection**.
   See the Wazuh docs for [creating indexer roles and users](https://documentation.wazuh.com/current/user-manual/user-administration/rbac.html).
-- Optional: the CA chain for the indexer's TLS certificate.
+- Optional: the CA chain for the indexer's TLS certificate. For a private CA,
+  mount its PEM file into the `connectors` service and set
+  `AISOC_WAZUH_CA_FILE` to its path, which keeps **Verify TLS Certificate** on.
+
+No Wazuh yet? `make up-wazuh` starts Wazuh 4.14 beside AiSOC and connects the
+two. See `docs/wazuh-docker.md` in the repository.
 
 ## Setup walkthrough
 
@@ -95,6 +100,7 @@ must not be used in production.
 ## Polling details
 
 - Default interval: **300 seconds** (5 minutes), overridable per-instance via `connector_config.poll_interval_seconds`.
+- Until the first alert has been accepted, each poll reads the last hour.
 - The connector queries the indexer with a `range` filter on `@timestamp` so the
   manager-side processing pipeline is not impacted.
 - Up to 1000 hits per poll. Tune `min_rule_level` if you find yourself getting

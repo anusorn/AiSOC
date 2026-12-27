@@ -808,9 +808,11 @@ wazuh-down:
 	$(WAZUH_COMPOSE) down
 
 # Deletes Wazuh's alerts, agents' keys, certificates and passwords. AiSOC
-# keeps running; the next `make up` detaches it.
+# keeps running; the next `make up` detaches it. The placeholders let compose
+# parse the file when .env, and the passwords it requires, are already gone.
 wazuh-clean:
-	$(WAZUH_COMPOSE) down -v
+	env WAZUH_INDEXER_PASSWORD=- WAZUH_READER_PASSWORD=- WAZUH_DASHBOARD_PASSWORD=- \
+	  WAZUH_API_PASSWORD=- WAZUH_ENROLLMENT_PASSWORD=- $(WAZUH_COMPOSE) down -v
 	rm -f infra/compose/wazuh/.env
 	@echo "Wazuh and its data deleted. Run 'make up' to detach AiSOC from it."
 
