@@ -74,8 +74,10 @@ def _requested_lookback(request: httpx.Request) -> int:
 
 class TestTheWindowOpensAtTheCursor:
     @pytest.mark.asyncio
-    async def test_without_a_cursor_the_window_is_the_clock_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """First poll ever — today's behaviour, unchanged."""
+    async def test_without_a_cursor_the_window_is_an_hour(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Before the first accepted alert nothing holds the left edge, so a
+        poll-sized window lost alerts the indexer published late: 21 of 25 on
+        a live stack polling every 30 seconds."""
         seen: list[int] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -84,8 +86,9 @@ class TestTheWindowOpensAtTheCursor:
 
         connector = _connector(monkeypatch, handler)
         connector.set_checkpoint(None)
-        await connector.fetch_alerts(since_seconds=300)
-        assert seen == [300]
+        await connector.fetch_alerts(since_seconds=30)
+        await connector.fetch_alerts(since_seconds=7200)
+        assert seen == [3600, 7200]
 
     @pytest.mark.asyncio
     async def test_a_cursor_behind_the_clock_widens_the_request(self, monkeypatch: pytest.MonkeyPatch) -> None:

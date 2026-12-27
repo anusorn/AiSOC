@@ -46,6 +46,8 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import os
+import ssl
 from datetime import datetime
 from typing import Any
 
@@ -172,6 +174,35 @@ def _first_text(*candidates: Any) -> str | None:
         if isinstance(candidate, str) and candidate.strip() not in ("", "-"):
             return candidate.strip()
     return None
+
+
+#: Lookback for a connector that has no cursor yet. The cursor starts with the
+#: first alert ingest accepts; until then every window is measured from the
+#: clock, and an alert the indexer publishes after its window closed is never
+#: asked for again. Re-reading the hour is safe: nothing in it was accepted.
+FIRST_POLL_LOOKBACK_SECONDS = 3600
+
+
+def _tls_verification(verify_tls: bool) -> bool | ssl.SSLContext:
+    """What to pass httpx as ``verify``.
+
+    ``AISOC_WAZUH_CA_FILE`` adds a private CA to the public ones, so a Wazuh
+    with its own CA can be verified rather than trusted blindly. It applies to
+    this connector only. An unreadable file leaves verification on, and the
+    connection then fails instead of going ahead unverified.
+    """
+    if not verify_tls:
+        return False
+    ca_file = os.getenv("AISOC_WAZUH_CA_FILE", "").strip()
+    if not ca_file:
+        return True
+    context = httpx.create_ssl_context(verify=True)
+    try:
+        context.load_verify_locations(cafile=ca_file)
+    except OSError as exc:  # ssl.SSLError is an OSError
+        logger.warning("wazuh.ca_file_unreadable", path=ca_file, error=str(exc))
+        return True
+    return context
 
 
 def _severity_from_level(level: int | float | str | None) -> str:
@@ -387,7 +418,7 @@ class WazuhConnector(BaseConnector):
     async def test_connection(self) -> dict[str, Any]:
         """Hit the indexer's cluster-health endpoint to validate auth + reachability."""
         try:
-            async with httpx.AsyncClient(timeout=15.0, verify=self._verify_tls) as client:
+            async with httpx.AsyncClient(timeout=15.0, verify=_tls_verification(self._verify_tls)) as client:
                 resp = await client.get(
                     f"{self._base_url}/_cluster/health",
                     headers=self._headers(),
@@ -443,6 +474,8 @@ class WazuhConnector(BaseConnector):
         manual backfill the issue asked for, through a knob that already
         exists.
         """
+        if not (self._incoming_checkpoint or {}).get("time"):
+            since_seconds = max(since_seconds, FIRST_POLL_LOOKBACK_SECONDS)
         effective_since = self.checkpointed_since_seconds(since_seconds)
         query: dict[str, Any] = {
             "size": 1000,
@@ -636,7 +669,7 @@ class WazuhConnector(BaseConnector):
 
         hits: list[dict[str, Any]] = []
         page: list[dict[str, Any]] = []
-        async with httpx.AsyncClient(timeout=30.0, verify=self._verify_tls) as client:
+        async with httpx.AsyncClient(timeout=30.0, verify=_tls_verification(self._verify_tls)) as client:
             for page_number in range(DEFAULT_MAX_PAGES):
                 try:
                     resp = await client.post(

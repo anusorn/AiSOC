@@ -1,0 +1,195 @@
+# Wazuh 4.14 as its own Docker stack, next to AiSOC
+#
+#   make up-wazuh        both stacks, linked, connector registered
+#   make wazuh-up        this stack only
+#
+# Two compose projects, one shared network. AiSOC's `connectors` service and
+# this stack's indexer are the only containers on `aisoc-siem`; the manager,
+# the dashboard and AiSOC's datastores cannot see each other.
+#
+# Pinned to 4.14 on purpose. The AiSOC connector reads `wazuh-alerts-*` and
+# `rule.level` from the 4.x indexer and has not been tested on Wazuh 5.
+#
+# Nothing here has a default password. `scripts/wazuh_stack.py init` writes
+# random ones to `infra/compose/wazuh/.env`, which git ignores.
+# Guide: docs/wazuh-docker.md
+name: aisoc-wazuh
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # Issues the private CA and the three server certificates into volumes, once.
+  certs:
+    image: wazuh/wazuh-manager:${WAZUH_VERSION:-4.14.12}
+    entrypoint: ["bash", "/setup/certs.sh"]
+    network_mode: none
+    volumes:
+      - ./setup:/setup:ro
+      - ca-key:/pki/ca
+      - indexer-certs:/pki/indexer
+      - manager-certs:/pki/manager
+      - dashboard-certs:/pki/dashboard
+      - aisoc-ca:/pki/public
+
+  # Replaces the image's demo accounts before the indexer first starts. The
+  # volume starts as a copy of the image's own security configuration.
+  security:
+    image: wazuh/wazuh-indexer:${WAZUH_VERSION:-4.14.12}
+    user: "0"
+    entrypoint: ["bash", "/setup/security.sh"]
+    network_mode: none
+    environment:
+      ADMIN_PASSWORD: ${WAZUH_INDEXER_PASSWORD:?run make wazuh-up, which generates it}
+      DASHBOARD_PASSWORD: ${WAZUH_DASHBOARD_PASSWORD:?run make wazuh-up, which generates it}
+      READER_PASSWORD: ${WAZUH_READER_PASSWORD:?run make wazuh-up, which generates it}
+    volumes:
+      - ./setup:/setup:ro
+      - indexer-security:/usr/share/wazuh-indexer/config/opensearch-security
+
+  wazuh.indexer:
+    <<: *restart
+    image: wazuh/wazuh-indexer:${WAZUH_VERSION:-4.14.12}
+    hostname: wazuh.indexer
+    depends_on:
+      certs: { condition: service_completed_successfully }
+      security: { condition: service_completed_successfully }
+    environment:
+      OPENSEARCH_JAVA_OPTS: "-Xms${WAZUH_INDEXER_HEAP:-1g} -Xmx${WAZUH_INDEXER_HEAP:-1g}"
+      HEALTH_PASSWORD: ${WAZUH_READER_PASSWORD}
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    networks: [wazuh, siem]
+    volumes:
+      - indexer-data:/var/lib/wazuh-indexer
+      - indexer-certs:/usr/share/wazuh-indexer/config/certs:ro
+      - indexer-security:/usr/share/wazuh-indexer/config/opensearch-security
+      - ./indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml:ro
+    healthcheck:
+      # As the reader account, so "healthy" also means AiSOC can log in.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --cacert /usr/share/wazuh-indexer/config/certs/root-ca.pem
+          -u "aisoc-reader:$$HEALTH_PASSWORD" https://wazuh.indexer:9200/_cluster/health
+          | grep -Eq '"status":"(green|yellow)"'
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  wazuh.manager:
+    <<: *restart
+    image: wazuh/wazuh-manager:${WAZUH_VERSION:-4.14.12}
+    hostname: wazuh.manager
+    depends_on:
+      wazuh.indexer: { condition: service_healthy }
+    environment:
+      INDEXER_URL: '"https://wazuh.indexer:9200"'
+      INDEXER_USERNAME: admin
+      INDEXER_PASSWORD: ${WAZUH_INDEXER_PASSWORD}
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/wazuh-certs/root-ca.pem
+      SSL_CERTIFICATE: /etc/wazuh-certs/server.pem
+      SSL_KEY: /etc/wazuh-certs/server.key
+      API_USERNAME: wazuh-wui
+      API_PASSWORD: ${WAZUH_API_PASSWORD:?run make wazuh-up, which generates it}
+      WAZUH_ENROLLMENT_PASSWORD: ${WAZUH_ENROLLMENT_PASSWORD:?run make wazuh-up, which generates it}
+    ulimits:
+      nofile: { soft: 655360, hard: 655360 }
+    ports:
+      # Agent events and enrolment. Reachable from other machines by default,
+      # because that is where agents are; enrolment needs the password.
+      - "${WAZUH_AGENT_BIND:-0.0.0.0}:1514:1514"
+      - "${WAZUH_AGENT_BIND:-0.0.0.0}:1515:1515"
+    networks: [wazuh]
+    volumes:
+      - manager-api:/var/ossec/api/configuration
+      - manager-etc:/var/ossec/etc
+      - manager-logs:/var/ossec/logs
+      - manager-queue:/var/ossec/queue
+      - manager-multigroups:/var/ossec/var/multigroups
+      - manager-integrations:/var/ossec/integrations
+      - manager-active-response:/var/ossec/active-response/bin
+      - manager-agentless:/var/ossec/agentless
+      - manager-wodles:/var/ossec/wodles
+      - filebeat-etc:/etc/filebeat
+      - filebeat-var:/var/lib/filebeat
+      - manager-certs:/etc/wazuh-certs:ro
+      - ./setup/manager.sh:/entrypoint-scripts/10-aisoc.sh:ro
+    healthcheck:
+      # The API answers 401 without a token, which is a healthy API.
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:55000/)" = 401
+          && /var/ossec/bin/wazuh-control status | grep -q 'wazuh-analysisd is running'
+          && filebeat test output >/dev/null 2>&1
+      interval: 15s
+      timeout: 15s
+      retries: 30
+      start_period: 90s
+
+  wazuh.dashboard:
+    <<: *restart
+    image: wazuh/wazuh-dashboard:${WAZUH_VERSION:-4.14.12}
+    hostname: wazuh.dashboard
+    depends_on:
+      wazuh.indexer: { condition: service_healthy }
+      wazuh.manager: { condition: service_healthy }
+    environment:
+      WAZUH_API_URL: https://wazuh.manager
+      DASHBOARD_USERNAME: kibanaserver
+      DASHBOARD_PASSWORD: ${WAZUH_DASHBOARD_PASSWORD}
+      API_USERNAME: wazuh-wui
+      API_PASSWORD: ${WAZUH_API_PASSWORD}
+      RUN_AS: "true"
+    ports:
+      - "${WAZUH_DASHBOARD_BIND:-127.0.0.1}:${WAZUH_DASHBOARD_PORT:-8443}:5601"
+    networks: [wazuh]
+    volumes:
+      - dashboard-certs:/usr/share/wazuh-dashboard/certs:ro
+      - ./dashboard.yml:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
+      - dashboard-config:/usr/share/wazuh-dashboard/data/wazuh/config
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -sk -o /dev/null -w '%{http_code}' https://localhost:5601/api/status | grep -Eq '^(200|302|401)$$'
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+networks:
+  wazuh:
+    driver: bridge
+  # Created by `scripts/wazuh_stack.py init`. External to both stacks so either
+  # can start, stop or be rebuilt first.
+  siem:
+    external: true
+    name: aisoc-siem
+
+volumes:
+  # The CA's private key. Only the one-shot `certs` container mounts it.
+  ca-key:
+  indexer-certs:
+  manager-certs:
+  dashboard-certs:
+  # root-ca.pem alone, for AiSOC to verify the indexer with.
+  aisoc-ca:
+    external: true
+    name: aisoc-wazuh-ca
+  indexer-security:
+  indexer-data:
+  manager-api:
+  manager-etc:
+  manager-logs:
+  manager-queue:
+  manager-multigroups:
+  manager-integrations:
+  manager-active-response:
+  manager-agentless:
+  manager-wodles:
+  filebeat-etc:
+  filebeat-var:
+  dashboard-config:

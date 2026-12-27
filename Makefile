@@ -31,7 +31,13 @@ PYTHON  ?= python3
 # the overlay — so the first `make up` on a host with a port conflict
 # generated the file correctly and then started compose without it, and
 # failed on exactly the bind it had just resolved.
-COMPOSE ?= docker compose $(shell test -f docker-compose.ports.yml && printf -- '-f docker-compose.yml -f docker-compose.ports.yml')
+#
+# The Wazuh overlay follows the same rule. `infra/compose/wazuh/.env` is
+# written by `make wazuh-up`, so its presence means this deployment is linked
+# to that stack, and every command has to agree: an `up` without the overlay
+# would quietly recreate `connectors` off the shared network.
+COMPOSE ?= docker compose $(shell files=; test -f docker-compose.ports.yml && files="$$files -f docker-compose.ports.yml"; test -f infra/compose/wazuh/.env && files="$$files -f infra/compose/docker-compose.wazuh.yml"; test -n "$$files" && printf -- '%s' "-f docker-compose.yml$$files")
+WAZUH_COMPOSE = docker compose -f infra/compose/wazuh/docker-compose.yml
 # Pass a command string as one shell argument without consuming its own quotes.
 shell_quote = '$(subst ','"'"',$(1))'
 PROFILE ?=
@@ -95,6 +101,14 @@ help:
 	@echo "    make ingest-token   Mint the credential POST /v1/ingest/batch requires"
 	@echo "    make smoke          Push one real event through the pipeline and check it becomes an alert"
 	@echo "    make doctor         Diagnose the deployment and say what to fix"
+	@echo ""
+	@echo "  Wazuh (its own Docker stack, see docs/wazuh-docker.md)"
+	@echo "    make up-wazuh       Start Wazuh and AiSOC, and connect them"
+	@echo "    make wazuh-up       Start the Wazuh stack only"
+	@echo "    make wazuh-connect  Register the Wazuh connector in AiSOC"
+	@echo "    make wazuh-smoke    Fake an SSH attack in Wazuh and wait for it in AiSOC"
+	@echo "    make wazuh-status   Show the Wazuh containers (also: wazuh-logs, wazuh-down)"
+	@echo "    make wazuh-clean    Delete the Wazuh stack and all its data"
 	@echo ""
 	@echo "  Upgrading"
 	@echo "    make upgrade        Back up, apply pending migrations, then start the new code."
@@ -754,6 +768,51 @@ demo:
 
 logs:
 	$(COMPOSE) logs -f --tail=200 $(SERVICE)
+
+# ── Wazuh ──────────────────────────────────────────────────────────────────
+#
+# Wazuh 4.14 in its own compose project, joined to AiSOC by one network.
+# Guide: docs/wazuh-docker.md
+#
+# `up-wazuh` calls make again for the AiSOC half because COMPOSE looks for the
+# file `wazuh-up` has just written.
+.PHONY: up-wazuh wazuh-up wazuh-connect wazuh-smoke wazuh-status wazuh-logs wazuh-down wazuh-clean
+up-wazuh: wazuh-up
+	@$(MAKE) --no-print-directory up
+	@$(MAKE) --no-print-directory wazuh-connect
+	@echo ""
+	@echo "Prove the link works:  make wazuh-smoke"
+
+wazuh-up:
+	@$(PYTHON) scripts/wazuh_stack.py init
+	$(WAZUH_COMPOSE) up -d --wait --wait-timeout 900
+	@echo ""
+	@echo "  Wazuh:    https://$$($(WAZUH_COMPOSE) port wazuh.dashboard 5601)  (self-signed; user admin)"
+	@echo "  Password: WAZUH_INDEXER_PASSWORD in infra/compose/wazuh/.env"
+	@echo ""
+
+# ARGS="--min-level 5 --poll-seconds 30" to change the defaults of 7 and 60.
+wazuh-connect:
+	@AISOC_COMPOSE="$(COMPOSE)" $(PYTHON) scripts/wazuh_stack.py connect $(ARGS)
+
+wazuh-smoke:
+	@AISOC_COMPOSE="$(COMPOSE)" $(PYTHON) scripts/wazuh_stack.py smoke $(ARGS)
+
+wazuh-status:
+	@$(WAZUH_COMPOSE) ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}\t{{.Ports}}'
+
+wazuh-logs:
+	$(WAZUH_COMPOSE) logs -f --tail=200 $(SERVICE)
+
+wazuh-down:
+	$(WAZUH_COMPOSE) down
+
+# Deletes Wazuh's alerts, agents' keys, certificates and passwords. AiSOC
+# keeps running; the next `make up` detaches it.
+wazuh-clean:
+	$(WAZUH_COMPOSE) down -v
+	rm -f infra/compose/wazuh/.env
+	@echo "Wazuh and its data deleted. Run 'make up' to detach AiSOC from it."
 
 clean:
 	$(COMPOSE) --profile full --profile monitoring --profile chatops --profile extras --profile osquery down -v
