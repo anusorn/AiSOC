@@ -99,6 +99,8 @@ volumes:
   # delivers it to an existing deployment.
   aisoc_plugins:
   aisoc_plugin_keys:
+  # Playbooks created in the console or through the API (agents service).
+  aisoc_playbooks:
   # Monitoring state. These three sit behind `profiles: monitoring`, so they
   # are not the default surface — but an operator who turned the profile on
   # got no warning that a recreate discards the lot, and Alertmanager's
@@ -1063,6 +1065,11 @@ services:
       OTEL_EXPORTER: "${OTEL_EXPORTER:-otlp}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}"
       OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-aisoc-agents}"
+      # On the volume below. The default is inside the image, so playbooks
+      # created in the console were deleted with the container.
+      PLAYBOOK_STORE_DIR: /data/playbooks
+    volumes:
+      - aisoc_playbooks:/data/playbooks
     # /readyz goes 503 while the triage subscription is detached (and
     # recovers on its own once supervision re-attaches, #1930) — this was
     # the one Kafka-consuming Python service with no healthcheck, so a
