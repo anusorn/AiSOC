@@ -25,7 +25,9 @@ def _score_alert(state: InvestigationState) -> tuple[str, float]:
     """
 
     text = alert_text(state.alert_summary, state.raw_alert)
-    risk = state.raw_alert.get("risk_score", 0.0)
+    # `or`, not a `.get` default: fused alerts carry the key with a null value
+    # when the vendor published no score, and max(None, 0.9) raises.
+    risk = float(state.raw_alert.get("risk_score") or 0.0)
 
     if any_matched(text, CRITICAL_KEYWORDS):
         return "critical", max(risk, 0.9)
