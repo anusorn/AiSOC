@@ -283,14 +283,15 @@ class WazuhConnector(BaseConnector):
     def capabilities(cls) -> tuple[Capability, ...]:
         # Wazuh is *both* an EDR (host-agent telemetry) and a SIEM (alert
         # store). For the connector platform we treat it as a SIEM because
-        # the read-surface we expose is the indexer; the agent-side
-        # response actions belong in a future kinetic plugin.
+        # the read-surface we expose is the indexer. BLOCK_IP runs in the
+        # actions service, through the manager_* fields when they are set.
         return (
             Capability.PULL_ALERTS,
             Capability.PULL_VULNERABILITIES,
             Capability.QUERY_LOGS,
             Capability.SEARCH_SIEM,
             Capability.PIVOT_HOST,
+            Capability.BLOCK_IP,
         )
 
     @classmethod
@@ -371,6 +372,45 @@ class WazuhConnector(BaseConnector):
                         {"value": "alerts", "label": "Alert per finding (legacy)"},
                     ],
                 ),
+                Field(
+                    "include_sca",
+                    "boolean",
+                    "Include Configuration Checks",
+                    required=False,
+                    default=False,
+                    help_text=(
+                        "Wazuh's configuration assessment raises an alert for each failed check, often a hundred or more per new host. "
+                        "They are settings to review, not attacks, and would queue ahead of real alerts."
+                    ),
+                ),
+                Field(
+                    "manager_url",
+                    "string",
+                    "Wazuh Manager URL (for blocking)",
+                    required=False,
+                    placeholder="https://wazuh.example.com:55000",
+                    help_text=(
+                        "Fill in the four manager fields only to let approved actions block an address on the hosts that run a Wazuh agent."
+                    ),
+                ),
+                Field(
+                    "manager_username",
+                    "string",
+                    "Manager API Username",
+                    required=False,
+                    help_text="Give it agent:read and active-response:command and nothing else.",
+                ),
+                Field("manager_password", "secret", "Manager API Password", required=False),
+                Field(
+                    "block_command",
+                    "string",
+                    "Block Command",
+                    required=False,
+                    default="firewall-drop3600",
+                    help_text=(
+                        "The active response as the manager's ar.conf names it: command and seconds. One without a timeout is refused."
+                    ),
+                ),
             ],
         )
 
@@ -383,7 +423,15 @@ class WazuhConnector(BaseConnector):
         min_rule_level: int = 7,
         verify_tls: bool = True,
         vuln_mode: str = "inventory",
+        include_sca: bool = False,
+        manager_url: str = "",
+        manager_username: str = "",
+        manager_password: str = "",
+        block_command: str = "",
     ):
+        # The manager_* fields and block_command are for the actions service,
+        # which reads them from the saved credential. Nothing here uses them.
+
         # Strip trailing slash so URL composition is predictable.
         self._base_url = indexer_url.rstrip("/")
         self._username = username
@@ -400,6 +448,7 @@ class WazuhConnector(BaseConnector):
         # collapses to the legacy mode — the operator asked for it by
         # setting a value we don't honour, and silently switching an
         # established pipeline is worse than not switching it.
+        self._include_sca = bool(include_sca)
         self._vuln_mode = vuln_mode if vuln_mode in ("inventory", "alerts") else "alerts"
 
     # ---- helpers ------------------------------------------------------
@@ -492,7 +541,8 @@ class WazuhConnector(BaseConnector):
                             }
                         },
                         {"range": {"rule.level": {"gte": self._min_rule_level}}},
-                    ]
+                    ],
+                    "must_not": [] if self._include_sca else [{"term": {"rule.groups": "sca"}}],
                 }
             },
         }
@@ -501,9 +551,7 @@ class WazuhConnector(BaseConnector):
             # without it mypy infers the nested dict's values as `object`,
             # which is not indexable, and the chained subscript below is
             # unchecked.
-            query["query"]["bool"]["must_not"] = [
-                {"terms": {"rule.groups": list(_VULN_RULE_GROUPS)}},
-            ]
+            query["query"]["bool"]["must_not"].append({"terms": {"rule.groups": list(_VULN_RULE_GROUPS)}})
 
         hits = await self._search(query, feed="wazuh.alerts")
         # Dedup against the cursor and stage its advance *before* the vuln
@@ -823,6 +871,11 @@ class WazuhConnector(BaseConnector):
 
         hostname = agent.get("name") or agent.get("ip")
         agent_id = agent.get("id")
+        if agent_id == "000":
+            # Agent 000 is the manager. For a device that logs to it by syslog
+            # it is only the receiver; the device names itself in the message.
+            predecoder = source.get("predecoder") or {}
+            hostname = _first_text(data.get("devname"), predecoder.get("hostname")) or hostname
         timestamp = source.get("@timestamp") or source.get("timestamp")
 
         # Stable alert_id: prefer the indexer doc id, fall back to a
@@ -858,7 +911,13 @@ class WazuhConnector(BaseConnector):
             # agent that reported it. Fusion fingerprints on them, so without
             # them a second attacker tripping the same rule on the same host
             # folded into the first one's alert and never appeared anywhere.
-            "src_ip": _first_ip(data.get("srcip"), data.get("src_ip"), win_event.get("ipAddress"), win_event.get("sourceIp")),
+            "src_ip": _first_ip(
+                data.get("srcip"),
+                data.get("src_ip"),
+                data.get("remip"),  # FortiGate's name for a VPN client
+                win_event.get("ipAddress"),
+                win_event.get("sourceIp"),
+            ),
             "dst_ip": _first_ip(data.get("dstip"), data.get("dest_ip"), win_event.get("destinationIp")),
             "username": _first_text(data.get("dstuser"), win_event.get("targetUserName"), data.get("srcuser"), win_event.get("user")),
             "timestamp": timestamp,

@@ -1934,6 +1934,57 @@
   },
   {
     "capabilities": [
+      "block_ip",
+      "allow_ip"
+    ],
+    "category": "network",
+    "connector_id": "fortigate",
+    "connector_name": "Fortinet FortiGate",
+    "description": "Block and unblock addresses on a FortiGate by editing one address group that a deny policy uses. Reads no logs: send those by syslog to the SIEM AiSOC reads.",
+    "docs_url": "/docs/connectors/fortigate",
+    "fields": [
+      {
+        "help_text": "Host name or IP of the FortiGate's HTTPS administration, with the port when it is not 443.",
+        "label": "Management address",
+        "name": "host",
+        "placeholder": "192.168.50.1:443",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "help_text": "From an API administrator that may edit address objects only.",
+        "label": "REST API token",
+        "name": "api_token",
+        "required": true,
+        "type": "secret"
+      },
+      {
+        "default": "aisoc-blocked",
+        "help_text": "An existing group that a deny policy uses. AiSOC changes its members and nothing else.",
+        "label": "Address group",
+        "name": "address_group",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": "root",
+        "label": "VDOM",
+        "name": "vdom",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": true,
+        "help_text": "A FortiGate ships with a self-signed certificate. Install a trusted one rather than turning this off.",
+        "label": "Verify TLS Certificate",
+        "name": "verify_tls",
+        "required": false,
+        "type": "boolean"
+      }
+    ]
+  },
+  {
+    "capabilities": [
       "pull_audit"
     ],
     "category": "cloud",
@@ -4191,7 +4242,8 @@
       "pull_vulnerabilities",
       "query_logs",
       "search_siem",
-      "pivot_host"
+      "pivot_host",
+      "block_ip"
     ],
     "category": "siem",
     "connector_id": "wazuh",
@@ -4261,6 +4313,43 @@
         ],
         "required": false,
         "type": "select"
+      },
+      {
+        "default": false,
+        "help_text": "Wazuh's configuration assessment raises an alert for each failed check, often a hundred or more per new host. They are settings to review, not attacks, and would queue ahead of real alerts.",
+        "label": "Include Configuration Checks",
+        "name": "include_sca",
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "help_text": "Fill in the four manager fields only to let approved actions block an address on the hosts that run a Wazuh agent.",
+        "label": "Wazuh Manager URL (for blocking)",
+        "name": "manager_url",
+        "placeholder": "https://wazuh.example.com:55000",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "help_text": "Give it agent:read and active-response:command and nothing else.",
+        "label": "Manager API Username",
+        "name": "manager_username",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "label": "Manager API Password",
+        "name": "manager_password",
+        "required": false,
+        "type": "secret"
+      },
+      {
+        "default": "firewall-drop3600",
+        "help_text": "The active response as the manager's ar.conf names it: command and seconds. One without a timeout is refused.",
+        "label": "Block Command",
+        "name": "block_command",
+        "required": false,
+        "type": "string"
       }
     ]
   },

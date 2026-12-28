@@ -1,7 +1,7 @@
 {
   "$schema": "https://example.com/schemas/marketplace/v1.json",
   "version": "1.0.0",
-  "generated": "2026-12-24T22:29:45Z",
+  "generated": "2026-12-28T09:53:21Z",
   "categories": [
     {
       "id": "playbooks",
@@ -20,29 +20,29 @@
     }
   ],
   "stats": {
-    "total": 7592,
-    "playbooks": 89,
-    "playbook_packs": 64,
+    "total": 7595,
+    "playbooks": 91,
+    "playbook_packs": 66,
     "detections": 7409,
-    "plugins": 94,
-    "verified": 1470,
+    "plugins": 95,
+    "verified": 1473,
     "community": 2,
     "by_tier": {
       "beta": 7,
       "community": 2,
       "imported": 6113,
-      "stable": 1470
+      "stable": 1473
     },
     "detections_by_tier": {
       "community": 2,
       "imported": 6113,
       "stable": 1294
     },
-    "executable": 3707,
+    "executable": 3710,
     "quarantined": 3885,
     "executable_detections": 3524,
     "reference_only_detections": 3885,
-    "not_a_detection": 183
+    "not_a_detection": 186
   },
   "mitre_coverage": {
     "unique_techniques": 404,
@@ -251538,6 +251538,58 @@
       "sha256": "2464d8d73c44d2aef9260dd7014df14ecf0a6be5c398d9668e4369077a15cfff"
     },
     {
+      "id": "block-outside-ip-fortigate",
+      "type": "playbook",
+      "name": "Block Outside IP with FortiGate",
+      "description": "Asks a person to approve blocking the outside address in an alert, its source or else its destination, on the FortiGate. Approving runs the block. Alerts without one are skipped.",
+      "version": "1.0.0",
+      "author": "AiSOC",
+      "tags": [
+        "network-containment",
+        "containment",
+        "network",
+        "fortigate"
+      ],
+      "severity": "critical",
+      "trigger": "alert",
+      "steps": 1,
+      "category": "network-containment",
+      "mitre_techniques": [],
+      "verified": true,
+      "source": "core",
+      "tier": "stable",
+      "pack": true,
+      "enabled": true,
+      "path": "playbooks/packs/v1/network-containment/block-outside-ip-fortigate.playbook.json",
+      "sha256": "b32994aa38f590f4148d55f848daf1d20935ce2e8f183dc3a84c37ee2d6f9424"
+    },
+    {
+      "id": "block-outside-ip-wazuh",
+      "type": "playbook",
+      "name": "Block Outside IP with Wazuh",
+      "description": "Asks a person to approve blocking the outside address in an alert, its source or else its destination, on every host that runs a Wazuh agent. Approving runs the block. Alerts without one are skipped.",
+      "version": "1.0.0",
+      "author": "AiSOC",
+      "tags": [
+        "network-containment",
+        "containment",
+        "network",
+        "wazuh"
+      ],
+      "severity": "critical",
+      "trigger": "alert",
+      "steps": 1,
+      "category": "network-containment",
+      "mitre_techniques": [],
+      "verified": true,
+      "source": "core",
+      "tier": "stable",
+      "pack": true,
+      "enabled": true,
+      "path": "playbooks/packs/v1/network-containment/block-outside-ip-wazuh.playbook.json",
+      "sha256": "bb39cebb2b859d7875b5314ef4f4944bcd4ddae16abb40f3f04a6ba00892e013"
+    },
+    {
       "id": "brute-force-lockout-v1",
       "type": "playbook",
       "name": "Brute Force: Account Lockout and Source Block",
@@ -254507,6 +254559,32 @@
       "sha256": "a8d088da02e319d548421e425b125aa800d1986491fe1d34174dece0d0abcc2a"
     },
     {
+      "id": "fortigate",
+      "type": "plugin",
+      "name": "Fortinet FortiGate Connector",
+      "description": "Block and unblock addresses on a FortiGate by editing one address group that a deny policy uses. Reads no logs; send those by syslog to the SIEM AiSOC reads.",
+      "version": "1.0.0",
+      "author": "AiSOC Core Team",
+      "tags": [
+        "network",
+        "firewall",
+        "fortinet",
+        "fortigate",
+        "response"
+      ],
+      "plugin_type": "connector",
+      "license": "AGPL-3.0-only",
+      "homepage": "https://github.com/beenuar/AiSOC/tree/main/services/connectors/app/connectors/fortigate.py",
+      "min_aisoc_version": "4.0.0",
+      "sdks": [],
+      "mitre_techniques": [],
+      "verified": true,
+      "source": "core",
+      "tier": "stable",
+      "path": "plugins/fortigate/plugin.yaml",
+      "sha256": "ba2cea50215e146a327e5b91b08af7ee3357badf0794ec520e9c915ad78a007c"
+    },
+    {
       "id": "gcp-cloud-audit",
       "type": "plugin",
       "name": "GCP Cloud Audit Logs Connector",
@@ -255898,7 +255976,7 @@
       "source": "core",
       "tier": "stable",
       "path": "plugins/wazuh/plugin.yaml",
-      "sha256": "398895a2415170859ab334e289f30fed065619fbc3b6cdf57a3774c281398fa4"
+      "sha256": "5d96b63fdeff9ef2cfe94da89dad70c9cbf672a61630655c9375d3338a9ecc65"
     },
     {
       "id": "windows-event",

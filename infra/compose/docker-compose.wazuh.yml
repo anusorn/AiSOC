@@ -4,11 +4,14 @@
 # `infra/compose/wazuh/.env` exists, that is, after `make wazuh-up`. By hand:
 #   docker compose -f docker-compose.yml -f infra/compose/docker-compose.wazuh.yml up -d
 #
-# `connectors` is the one service that talks to Wazuh, so it is the one that
-# joins the shared network and trusts the Wazuh CA. `api` and `agents` also
-# check destinations before they hand work on, so all three name the host.
+# `connectors` reads alerts from Wazuh and `actions` sends it the blocks a
+# person approved, so those two join the shared network and trust the Wazuh CA.
+# `api` and `agents` also check destinations before they hand work on.
+#
+# `cve-mcp` is in the list because docker-compose.cve-mcp.yml sets the same
+# variable and the last file wins; naming a host that is not there does nothing.
 x-siem-hosts: &siem-hosts
-  AISOC_SSRF_ALLOW_HOSTS: "wazuh.indexer,${AISOC_SSRF_ALLOW_HOSTS:-}"
+  AISOC_SSRF_ALLOW_HOSTS: "wazuh.indexer,wazuh.manager,cve-mcp,${AISOC_SSRF_ALLOW_HOSTS:-}"
 
 services:
   api:
@@ -17,6 +20,17 @@ services:
   agents:
     environment:
       <<: *siem-hosts
+      # Alerts start playbooks, and this one may run for real: all it does is
+      # ask a person to approve a block. Every other playbook is only previewed.
+      AISOC_ALERT_PLAYBOOKS_ENABLED: ${AISOC_ALERT_PLAYBOOKS_ENABLED:-1}
+      AISOC_ALERT_PLAYBOOKS_LIVE: ${AISOC_ALERT_PLAYBOOKS_LIVE:-block-outside-ip-wazuh}
+  actions:
+    environment:
+      AISOC_WAZUH_CA_FILE: /etc/aisoc/wazuh-ca/root-ca.pem
+    networks:
+      - siem
+    volumes:
+      - wazuh-ca:/etc/aisoc/wazuh-ca:ro
   connectors:
     environment:
       <<: *siem-hosts

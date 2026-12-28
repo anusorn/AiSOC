@@ -146,10 +146,11 @@ async def test_fortigate_block_ip_skips_put_when_already_member() -> None:
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_fortigate_unblock_leaves_sentinel_member() -> None:
+async def test_fortigate_unblock_never_leaves_a_group_that_matches_everything() -> None:
     """When the only remaining member is the IP we're removing,
-    we insert "all" as a sentinel so FortiGate doesn't reject the
-    PUT with an empty member list."""
+    a placeholder keeps FortiGate from rejecting the empty list. The
+    group is in a deny policy, so the placeholder must match nothing:
+    "all" would block every address."""
     name = "aisoc-1.2.3.4"
     base = "https://fgt.example.com/api/v2/cmdb/firewall"
     captured_body: dict[str, str] = {}
@@ -162,12 +163,14 @@ async def test_fortigate_unblock_leaves_sentinel_member() -> None:
         return_value=httpx.Response(200, json={"results": [{"name": "blocked", "member": [{"name": name}]}]})
     )
     respx.put(f"{base}/addrgrp/blocked").mock(side_effect=group_put)
+    placeholder = respx.post(f"{base}/address/").mock(return_value=httpx.Response(200, json={"status": "success"}))
 
     client = FortiGateClient(host="fgt.example.com", api_token="T0K", verify_tls=False)
     result = await client.unblock_ip(ip="1.2.3.4", group="blocked")
 
-    assert result["members"] == ["all"]
-    assert '"all"' in captured_body["body"]
+    assert result["members"] == ["aisoc-none"]
+    assert '"aisoc-none"' in captured_body["body"]
+    assert b"0.0.0.0 255.255.255.255" in placeholder.calls.last.request.content
 
 
 @pytest.mark.asyncio

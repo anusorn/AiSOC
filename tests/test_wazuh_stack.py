@@ -29,11 +29,41 @@ def _load(path: Path) -> dict:
 
 WAZUH = _load(STACK / "docker-compose.yml")
 OVERLAY = _load(ROOT / "infra" / "compose" / "docker-compose.wazuh.yml")
+CVE_MCP = _load(ROOT / "infra" / "compose" / "docker-compose.cve-mcp.yml")
 
 
-def test_only_the_indexer_and_the_connectors_share_a_network() -> None:
-    assert [name for name, s in WAZUH["services"].items() if "siem" in s.get("networks", [])] == ["wazuh.indexer"]
-    assert [name for name, s in OVERLAY["services"].items() if "siem" in s.get("networks", [])] == ["connectors"]
+def test_only_the_services_that_talk_share_a_network() -> None:
+    assert {name for name, s in WAZUH["services"].items() if "siem" in s.get("networks", [])} == {"wazuh.indexer", "wazuh.manager"}
+    assert {name for name, s in OVERLAY["services"].items() if "siem" in s.get("networks", [])} == {"connectors", "actions"}
+
+
+def test_both_overlays_allow_the_same_hosts_because_the_last_one_wins() -> None:
+    allowed = {
+        service["environment"]["AISOC_SSRF_ALLOW_HOSTS"]
+        for document in (OVERLAY, CVE_MCP)
+        for service in document["services"].values()
+        if "AISOC_SSRF_ALLOW_HOSTS" in service.get("environment", {})
+    }
+    assert allowed == {"wazuh.indexer,wazuh.manager,cve-mcp,${AISOC_SSRF_ALLOW_HOSTS:-}"}
+
+
+def test_the_rules_aisoc_reads_are_the_rules_the_manager_gets() -> None:
+    rules = set(re.findall(r'<rule id="(\d+)"', (STACK / "setup" / "aisoc_rules.xml").read_text()))
+    client = (ROOT / "services" / "actions" / "app" / "clients" / "wazuh_client.py").read_text()
+    assert rules == set(re.findall(r'^_\w+_RULE_ID = "(\d+)"', client, re.M))
+
+
+def test_an_older_env_file_gains_new_passwords_and_keeps_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = list(wazuh_stack.SECRETS)
+    env = tmp_path / ".env"
+    env.write_text("".join(f"{name}=old-{name}\n" for name in names[:-1]))
+    monkeypatch.setattr(wazuh_stack, "ENV_FILE", env)
+    monkeypatch.setattr(wazuh_stack, "ROOT", tmp_path)
+    monkeypatch.setattr(wazuh_stack, "docker", lambda *args, **_: subprocess.CompletedProcess(args, 0, "", ""))
+    wazuh_stack.init()
+    after = wazuh_stack.read_env(env)
+    assert set(after) == set(names)
+    assert all(after[name] == f"old-{name}" for name in names[:-1])
 
 
 def test_both_stacks_and_the_script_name_the_same_network_and_volume() -> None:
@@ -44,18 +74,20 @@ def test_both_stacks_and_the_script_name_the_same_network_and_volume() -> None:
     assert wazuh_stack.DATA_VOLUME == f"{WAZUH['name']}_indexer-data"
 
 
-def test_only_agent_ports_are_reachable_from_other_machines() -> None:
+def test_only_agent_and_syslog_ports_are_reachable_from_other_machines() -> None:
     published = {port for service in WAZUH["services"].values() for port in service.get("ports", [])}
     assert published == {
         "${WAZUH_AGENT_BIND:-0.0.0.0}:1514:1514",
         "${WAZUH_AGENT_BIND:-0.0.0.0}:1515:1515",
+        "${WAZUH_SYSLOG_BIND:-0.0.0.0}:${WAZUH_SYSLOG_PORT:-514}:514/udp",
         "${WAZUH_DASHBOARD_BIND:-127.0.0.1}:${WAZUH_DASHBOARD_PORT:-8443}:5601",
     }
 
 
 def test_every_password_the_stack_needs_is_generated() -> None:
     needed = set(re.findall(r"\$\{(WAZUH_\w+_PASSWORD)", (STACK / "docker-compose.yml").read_text()))
-    assert needed == set(wazuh_stack.SECRETS)
+    # The responder's is given to the manager by `connect`, not by compose.
+    assert needed | {"WAZUH_RESPONDER_PASSWORD"} == set(wazuh_stack.SECRETS)
 
 
 def test_every_image_is_pinned_to_one_4x_release() -> None:
@@ -84,9 +116,14 @@ def test_generated_passwords_satisfy_wazuh_and_survive_its_start_up_scripts() ->
             ["docker-compose.ports.yml", "infra/compose/wazuh/.env"],
             "docker compose -f docker-compose.yml -f docker-compose.ports.yml -f infra/compose/docker-compose.wazuh.yml",
         ),
+        (
+            ["infra/compose/wazuh/.env", "infra/compose/cve-mcp/.env", "infra/compose/fortigate-sim/.env"],
+            "docker compose -f docker-compose.yml -f infra/compose/docker-compose.wazuh.yml"
+            " -f infra/compose/docker-compose.cve-mcp.yml -f infra/compose/docker-compose.fortigate-sim.yml",
+        ),
     ],
 )
-def test_make_uses_the_overlay_only_once_wazuh_is_set_up(tmp_path: Path, present: list[str], expected: str) -> None:
+def test_make_uses_an_overlay_only_once_its_part_is_set_up(tmp_path: Path, present: list[str], expected: str) -> None:
     shutil.copy(ROOT / "Makefile", tmp_path / "Makefile")
     (tmp_path / "print.mk").write_text("include Makefile\nprint-compose:\n\t@echo '$(COMPOSE)'\n")
     for name in present:

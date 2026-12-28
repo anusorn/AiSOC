@@ -121,6 +121,21 @@ VENDOR_CREDENTIAL_MAP: dict[str, dict[str, str]] = {
         "host": "fgt_host",
         "api_token": "fgt_api_token",
         "address_group": "fgt_address_group",
+        "vdom": "fgt_vdom",
+        "verify_tls": "fgt_verify_tls",
+    },
+    # The connector's own fields read alerts from the indexer; the manager_*
+    # ones are a second account, on the manager, that may start a response.
+    "wazuh": {
+        "manager_url": "wazuh_manager_url",
+        "manager_username": "wazuh_manager_username",
+        "manager_password": "wazuh_manager_password",
+        "block_command": "wazuh_block_command",
+        "indexer_url": "wazuh_indexer_url",
+        "username": "wazuh_indexer_username",
+        "password": "wazuh_indexer_password",
+        "index_pattern": "wazuh_index_pattern",
+        "verify_tls": "wazuh_verify_tls",
     },
     "cloudflare": {
         "api_token": "cf_api_token",
@@ -205,6 +220,9 @@ CONNECTION_OR_CREDENTIAL_FIELDS: frozenset[str] = frozenset(
         "kibana_url",
         "domain",
         "host",
+        "manager_url",
+        "indexer_url",
+        "index_pattern",
         # secrets
         "api_key",
         "api_token",
@@ -213,6 +231,8 @@ CONNECTION_OR_CREDENTIAL_FIELDS: frozenset[str] = frozenset(
         "client_secret",
         "username",
         "password",
+        "manager_username",
+        "manager_password",
         "email",
         "access_key",
         "secret_key",
@@ -222,6 +242,7 @@ CONNECTION_OR_CREDENTIAL_FIELDS: frozenset[str] = frozenset(
         "admin_email",
         # transport trust
         "ssl_verify",
+        "verify_tls",
         # mutual-TLS identity (Velociraptor's api_client config)
         "api_connection_string",
         "ca_certificate",
@@ -237,6 +258,7 @@ CONNECTION_OR_CREDENTIAL_FIELDS: frozenset[str] = frozenset(
         "zone_id",
         "account_id",
         "org_id",
+        "vdom",
     }
 )
 
@@ -248,6 +270,7 @@ OPERATIONAL_FIELDS: frozenset[str] = frozenset(
     {
         "tag",
         "address_group",
+        "block_command",
         "project_key",
         "closing_reason_id",
     }

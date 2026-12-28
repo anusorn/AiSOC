@@ -42,6 +42,9 @@ import structlog
 
 logger = structlog.get_logger()
 
+#: 0.0.0.0/32, which no packet carries as its source.
+_EMPTY_GROUP_MEMBER = "aisoc-none"
+
 
 class FortiGateClient:
     """Minimal async REST client for FortiGate address-group management."""
@@ -139,6 +142,10 @@ class FortiGateClient:
                 "action": "block_ip",
                 "ip": ip,
                 "group": group,
+                "summary": (
+                    f"{ip} is in the FortiGate address group '{group}'. "
+                    "The deny policy that uses the group blocks it until somebody removes it."
+                ),
                 "address_name": name,
                 "vdom": self._vdom,
                 "members": members,
@@ -151,12 +158,13 @@ class FortiGateClient:
             if name in members:
                 members.remove(name)
                 if not members:
-                    # FortiGate refuses to PUT an empty member list,
-                    # so we leave a sentinel "all" entry to keep the
-                    # group valid. Operators who want to delete the
-                    # group entirely should do so by hand — AiSOC
-                    # never removes policy objects.
-                    members = ["all"]
+                    # FortiGate refuses to PUT an empty member list, so
+                    # a placeholder keeps the group valid. It must match
+                    # no traffic: the group sits in a deny policy, and
+                    # the "all" this used to leave behind would have made
+                    # lifting the last block deny everything.
+                    await self._ensure_address(client, "0.0.0.0", _EMPTY_GROUP_MEMBER)  # noqa: S104 — an address object, not a bind
+                    members = [_EMPTY_GROUP_MEMBER]
                 await self._write_group_members(client, group, members)
             logger.info("fortigate.unblock_ip.success", ip=ip, group=group, vdom=self._vdom)
             return {

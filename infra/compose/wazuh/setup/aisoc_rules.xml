@@ -1,0 +1,27 @@
+<!-- Installed by setup/manager.sh on every start.
+
+     Wazuh's own rule 651, "Host Blocked by firewall-drop Active Response",
+     fires when an agent starts its firewall script. It fires too when iptables
+     is missing or fails. The script logs how it went on the lines that follow,
+     and stock Wazuh drops those. These rules keep them, so AiSOC can tell a
+     block that worked from one that did not. -->
+<group name="active_response,aisoc_block,">
+  <rule id="119001" level="3">
+    <if_sid>650</if_sid>
+    <field name="parameters.program">firewall-drop</field>
+    <field name="command">^continue$</field>
+    <description>firewall-drop is changing the firewall for $(parameters.alert.data.srcip)</description>
+  </rule>
+
+  <rule id="119002" level="3">
+    <if_sid>650</if_sid>
+    <match>firewall-drop: Ended</match>
+    <description>firewall-drop finished</description>
+  </rule>
+
+  <rule id="119003" level="5">
+    <if_sid>650</if_sid>
+    <regex>firewall-drop: Command failed|firewall-drop: The iptables file|firewall-drop: Unable to</regex>
+    <description>firewall-drop could not change the firewall</description>
+  </rule>
+</group>

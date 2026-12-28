@@ -136,6 +136,7 @@ _REVIEWED: dict[str, str] = {
         "deliberate exception, pinned by test. It re-lists a never-drained blob container from the start on every poll and "
         "de-duplicates by identity; a bounded identity set would make it re-emit forever. Do not 'fix' by symmetry."
     ),
+    "fortigate": "never polls: fetch_alerts returns nothing. It holds where to block; the firewall's logs arrive through a SIEM.",
     "data_lake": (
         "never polls: fetch_alerts returns nothing (recorded context-only in the ingest OCSF class table). Its only "
         "vendor traffic is an analyst's federated query, which follows each engine's continuation (Athena NextToken, "

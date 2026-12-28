@@ -306,9 +306,9 @@ class TestTheStreamSplit:
         assert len(events) == 2
         # ...and the findings path stays empty so nothing double-writes.
         assert await connector.fetch_vulnerability_findings() == []
-        # the legacy query has no must_not — that's the point of the mode.
-        body = route.calls[0].request.content.decode()
-        assert "must_not" not in body
+        # the legacy query leaves no vulnerability out — that's the point of the mode.
+        excluded = json.loads(route.calls[0].request.content)["query"]["bool"]["must_not"]
+        assert excluded == [{"term": {"rule.groups": "sca"}}]
 
     @pytest.mark.asyncio
     @respx.mock

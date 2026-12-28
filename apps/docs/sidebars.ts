@@ -149,6 +149,7 @@ const sidebars: SidebarsConfig = {
         "connectors/extrahop",
         "connectors/falco",
         "connectors/fleetdm",
+        "connectors/fortigate",
         "connectors/gcp-cloud-audit",
         "connectors/gcp-pubsub",
         "connectors/gcp-scc",

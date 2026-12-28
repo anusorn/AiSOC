@@ -129,7 +129,10 @@ def alert_context(state: Any) -> dict[str, Any]:
         raw = {}
     context: dict[str, Any] = {
         "tenant_id": str(getattr(state, "tenant_id", "") or ""),
-        "alert_id": str(getattr(state, "incident_id", "") or ""),
+        # The alert's own row, as `alert_context_from_row` has it. The incident
+        # it was fused into is a different record, and a link made from that
+        # id opens nothing.
+        "alert_id": str(raw.get("id") or getattr(state, "incident_id", "") or ""),
         "severity": raw.get("severity") or getattr(state, "severity", None),
         "tags": raw.get("tags") or [],
         "title": raw.get("title") or "",

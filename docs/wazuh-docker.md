@@ -2,8 +2,9 @@
 
 Wazuh 4.14 runs as its own Docker stack beside AiSOC. Wazuh collects events from
 your machines and raises alerts. AiSOC reads those alerts, groups them, triages
-them and runs playbooks. AiSOC only reads: nothing here changes Wazuh or acts on
-its agents.
+them and runs playbooks. Once a person approves, AiSOC can also have Wazuh block
+an address on the machines that run an agent. [The lab guide](soc-lab.md) covers
+blocking, FortiGate logs, cve-mcp and small laptops.
 
 ```
  your machines                 compose project: aisoc-wazuh
@@ -14,7 +15,7 @@ its agents.
                                └────────────────────────────┼─────────────┘
                                 network aisoc-siem          │ 9200, HTTPS
                                ┌────────────────────────────┼─────────────┐
- browser ──────127.0.0.1:3000─>│ web, api, agents, … ── connectors        │
+ browser ──────127.0.0.1:3000─>│ web, api, agents, … ── connectors,actions│
                                └──────────────────────────────────────────┘
                                  compose project: aisoc
 ```
@@ -75,7 +76,7 @@ To set up one stack at a time, run `make wazuh-up`, then `make up`, then
 | Network | Who is on it | Purpose |
 | --- | --- | --- |
 | `aisoc-wazuh_wazuh` | manager, indexer, dashboard | inside Wazuh |
-| `aisoc-siem` | Wazuh's indexer, AiSOC's `connectors` | the link between the stacks |
+| `aisoc-siem` | Wazuh's indexer and manager, AiSOC's `connectors` and `actions` | the link between the stacks |
 | `aisoc_aisoc` | every AiSOC service | inside AiSOC |
 
 Published on the host:
@@ -84,14 +85,15 @@ Published on the host:
 | --- | --- | --- | --- |
 | 1514/tcp | agent events | other machines | `WAZUH_AGENT_BIND` |
 | 1515/tcp | agent enrolment, needs a password | other machines | `WAZUH_AGENT_BIND` |
+| 514/udp | syslog from firewalls, private addresses only | other machines | `WAZUH_SYSLOG_BIND`, `WAZUH_SYSLOG_PORT`, `WAZUH_SYSLOG_ALLOWED` |
 | 8443/tcp | Wazuh dashboard | this machine only | `WAZUH_DASHBOARD_BIND`, `WAZUH_DASHBOARD_PORT` |
 | 3000/tcp | AiSOC console | see `docker-compose.yml` | |
 | 8000/tcp | AiSOC API | this machine only | |
 
 Set the `WAZUH_*` variables in `infra/compose/wazuh/.env` and run
 `make wazuh-up` again. The indexer (9200) and Wazuh's API (55000) are not
-published: AiSOC reaches the indexer over `aisoc-siem`, and nothing else needs
-to. Limit 1514 and 1515 to the networks your agents are on. Docker's published
+published: AiSOC reaches both over `aisoc-siem`, and nothing else needs
+to. Limit 514, 1514 and 1515 to the networks your agents are on. Docker's published
 ports bypass `ufw`, so use the `DOCKER-USER` chain, a firewall in front of the
 host, or `WAZUH_AGENT_BIND=<one of this host's addresses>`.
 
@@ -125,7 +127,10 @@ make wazuh-connect ARGS="--min-level 5 --poll-seconds 30"
 ```
 
 It signs in as `aisoc-reader`, which can read `wazuh-alerts-*` and nothing else,
-and checks the indexer's certificate against this install's own CA.
+and checks the indexer's certificate against this install's own CA. Blocks go
+through a second account, `aisoc-responder`, which can list agents and send an
+active response, and is refused everything else. Wazuh's configuration checks
+are left out, because each new host raises a hundred or more of them.
 
 ## Day to day
 

@@ -13,6 +13,7 @@ Design goals:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -964,6 +965,66 @@ def _approval_ttl(step: PlaybookStep) -> float | None:
         return None
 
 
+#: Private and otherwise unroutable ranges. Documentation ranges (RFC 5737)
+#: are left out on purpose: the smoke tests and simulated logs use them.
+_NOT_OUTSIDE = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+        "192.168.0.0/16", "224.0.0.0/3", "::/127", "fc00::/7", "fe80::/10", "ff00::/8",
+    )
+)  # fmt: skip
+
+
+def _outside_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    return None if any(address in network for network in _NOT_OUTSIDE) else address
+
+
+def _approval_action(step: PlaybookStep, context: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """The action an approval step asks a human to authorise, or why there is none to ask about.
+
+    With ``action_type`` in its params the approval *is* the action: the API
+    runs it with the tenant's integration once somebody approves. The run that
+    asked holds no credential and cannot approve its own request.
+
+    A block needs an address outside the organisation. In a firewall's virus
+    log the source is the inside machine that downloaded the file, and blocking
+    that would cut off the victim. ``allow_internal: true`` lifts the check;
+    ``outside_address: true`` takes the destination when only that is outside.
+    """
+    action_type = str(step.params["action_type"])
+    try:
+        verb = StepType(action_type)
+    except ValueError:
+        return None, f"'{action_type}' is not an action"
+    if verb not in RESPONSE_STEP_TYPES:
+        return None, f"'{action_type}' is not a response action"
+    target = _resolve_target(PlaybookStep(id=step.id, name=step.name, type=verb, params=step.params), context)
+    if not target:
+        return None, "the alert names no target for this action"
+    if verb is StepType.BLOCK_IP:
+        candidates = [target]
+        if step.params.get("outside_address") is True and isinstance(context.get("dst_ip"), str):
+            candidates.append(context["dst_ip"].strip())
+        address = next((found for found in map(_outside_address, candidates) if found), None)
+        if address is None:
+            try:
+                address = ipaddress.ip_address(target)
+            except ValueError:
+                return None, f"'{target}' is not an IP address"
+            if step.params.get("allow_internal") is not True:
+                return None, f"{target} is an internal address"
+        target = str(address)
+    action: dict[str, Any] = {"action_type": verb.value, "target": target, "parameters": dict(step.params.get("parameters") or {})}
+    if step.params.get("vendor_id"):
+        action["vendor_id"] = str(step.params["vendor_id"])
+    return action, ""
+
+
 async def _create_approval(pr: PlaybookRun, step: PlaybookStep, tenant_id: str, http: Any) -> str | None:
     """Ask the API to open an approval. None when it could not be created.
 
@@ -984,24 +1045,42 @@ async def _create_approval(pr: PlaybookRun, step: PlaybookStep, tenant_id: str, 
         logger.warning("Approval step %s cannot open an approval: %s", step.name, exc)
         return None
     api_url = os.getenv("AISOC_API_URL", "http://api:8000")
+    action: dict[str, Any] | None = None
+    context = pr.context
+    if step.params.get("action_type"):
+        action, reason = _approval_action(step, pr.context)
+        if action is None:
+            logger.warning("Approval step %s has nothing to approve: %s", step.name, reason)
+            return None
+        # The card must name what the action hits, which may not be src_ip.
+        context = {**pr.context, "target": action["target"]}
     # The API requires a nonempty summary. Shipped playbooks also use
     # "message" for the question presented to the reviewer.
     summary = "Approval required to continue the playbook."
     for field in ("prompt", "reason", "message"):
         value = step.params.get(field)
         if isinstance(value, str) and value.strip():
-            summary = value.strip()
+            summary = _render_context(value, context).strip() or summary
             break
+    request: dict[str, Any] = {
+        "title": _render_context(step.name, context)[:200] or f"Approval for {pr.playbook_name}",
+        "summary": summary,
+        "requested_by": f"playbook:{pr.playbook_id}"[:120],
+        "context": {"run_id": pr.run_id, "step_id": step.id},
+    }
+    if step.params.get("risk_level"):
+        request["risk_level"] = str(step.params["risk_level"])
+    if action is not None:
+        request["action"] = action
+        try:
+            request["alert_id"] = str(uuid.UUID(str(pr.context.get("alert_id"))))
+        except ValueError:
+            pass  # a run started by hand has no alert to link the card to
     try:
         response = await http.post(
             f"{api_url}/api/v1/approvals",
             headers=headers,
-            json={
-                "title": step.name or f"Approval for {pr.playbook_name}",
-                "summary": summary,
-                "requested_by": f"playbook:{pr.playbook_id}",
-                "context": {"run_id": pr.run_id, "step_id": step.id},
-            },
+            json=request,
             timeout=10.0,
         )
         if response.status_code >= 400:
@@ -2215,6 +2294,16 @@ class PlaybookEngine:
                 # context go to Postgres, because "survives restarts" is
                 # the requirement and an in-memory pause is lost by the
                 # thing most likely to interrupt a long approval.
+                if step.type == StepType.APPROVAL and step.params.get("action_type"):
+                    action, reason = _approval_action(step, pr.context)
+                    if action is None:
+                        # Nothing to ask a human about, which is an ordinary
+                        # outcome for an alert without an outside address.
+                        pr.step_results.append(
+                            {"step_id": step.id, "name": step.name, "status": StepStatus.SKIPPED, "result": {"reason": reason}}
+                        )
+                        current_idx += 1
+                        continue
                 if step.type == StepType.APPROVAL and not dry_run:
                     pause = await _suspend_for_approval(pr, step, current_idx, http)
                     if pause is not None:

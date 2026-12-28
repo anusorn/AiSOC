@@ -1,0 +1,8 @@
+# No bundled model: AISOC_BUNDLED_LLM=0 in .env, with a hosted model named in
+# AISOC_LLM_MODEL_FAST and AISOC_LLM_MODEL_DEEP. Saves the 7 GB Ollama image, a
+# 2 GB download and about 3 GB of memory while a model answers.
+services:
+  ollama:
+    profiles: ["bundled-llm"]
+  ollama-pull:
+    profiles: ["bundled-llm"]

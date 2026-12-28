@@ -1,0 +1,31 @@
+# A simulated FortiGate for AiSOC to block addresses on. `make fortigate-sim`
+# starts it; the Makefile keeps including this file while
+# `infra/compose/fortigate-sim/.env` exists. Not a FortiGate: scripts/fortigate_sim.py.
+services:
+  # One file for the simulator and what lets AiSOC use it: the address it may
+  # reach, and the playbook that asks before blocking there.
+  api:
+    environment: &sim
+      AISOC_SSRF_ALLOW_HOSTS: "fortigate-sim,wazuh.indexer,wazuh.manager,cve-mcp,${AISOC_SSRF_ALLOW_HOSTS:-}"
+  connectors:
+    environment: *sim
+  agents:
+    environment:
+      <<: *sim
+      AISOC_ALERT_PLAYBOOKS_ENABLED: ${AISOC_ALERT_PLAYBOOKS_ENABLED:-1}
+      AISOC_ALERT_PLAYBOOKS_LIVE: ${AISOC_ALERT_PLAYBOOKS_LIVE:-block-outside-ip-wazuh,block-outside-ip-fortigate}
+  fortigate-sim:
+    image: ghcr.io/beenuar/aisoc-actions:${AISOC_VERSION:-latest}
+    pull_policy: ${AISOC_PULL_POLICY:-missing}
+    container_name: aisoc-fortigate-sim
+    entrypoint: ["python", "/sim/fortigate_sim.py", "serve"]
+    env_file: infra/compose/fortigate-sim/.env
+    volumes:
+      - ./scripts/fortigate_sim.py:/sim/fortigate_sim.py:ro
+    networks: [aisoc]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8443), 3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped

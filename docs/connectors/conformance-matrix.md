@@ -6,7 +6,7 @@
 > async coroutines, valid capabilities, secret fields marked `secret`).
 > Live-vendor sandbox smoke is a separate wave; this gates the contract.
 
-**100 / 100 connectors conform** to the runtime contract.
+**101 / 101 connectors conform** to the runtime contract.
 
 | connector | category | fields | vaulted | caps | test_connection | fetch_alerts | normalize |
 |-----------|----------|-------:|--------:|-----:|:---------------:|:------------:|:---------:|
@@ -50,6 +50,7 @@
 | extrahop | ndr | 4 | 1 | 1 | ✅ | ✅ | ✅ |
 | falco | siem | 3 | 1 | 2 | ✅ | ✅ | ✅ |
 | fleetdm | edr | 4 | 1 | 4 | ✅ | ✅ | ✅ |
+| fortigate | network | 5 | 1 | 2 | ✅ | ✅ | — |
 | gcp_cloud_audit | cloud | 2 | 1 | 1 | ✅ | ✅ | ✅ |
 | gcp_pubsub | cloud | 4 | 1 | 2 | ✅ | ✅ | ✅ |
 | gcp_scc | cloud | 2 | 1 | 1 | ✅ | ✅ | ✅ |
@@ -104,7 +105,7 @@
 | vault | iam | 4 | 1 | 2 | ✅ | ✅ | ✅ |
 | vectra_ai | ndr | 3 | 1 | 1 | ✅ | ✅ | ✅ |
 | velociraptor | edr | 5 | 1 | 3 | ✅ | ✅ | ✅ |
-| wazuh | siem | 7 | 1 | 5 | ✅ | ✅ | ✅ |
+| wazuh | siem | 12 | 2 | 6 | ✅ | ✅ | ✅ |
 | windows_event | edr | 3 | 1 | 3 | ✅ | ✅ | ✅ |
 | withsecure_elements | edr | 3 | 1 | 1 | ✅ | ✅ | ✅ |
 | wiz | cloud | 7 | 1 | 2 | ✅ | ✅ | ✅ |

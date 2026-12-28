@@ -164,9 +164,9 @@ async def _probe_quarantine_file(target: str, params: dict[str, Any]) -> bool | 
 async def _probe_block_ip(target: str, params: dict[str, Any]) -> bool | None:
     """Confirm an IP block by re-reading the enforcing rule set.
 
-    Only AWS security groups are readable today; every other vendor arm of
-    ``BlockIPExecutor`` has no read-back, so this reports indeterminate rather
-    than inventing a confirmation.
+    AWS security groups and Wazuh agents are readable; every other vendor arm
+    of ``BlockIPExecutor`` has no read-back, so this reports indeterminate
+    rather than inventing a confirmation.
     """
     from app.executors.network import read_back_blocked_ip  # noqa: PLC0415
 

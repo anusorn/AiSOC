@@ -54,6 +54,7 @@ from app.clients.slack_admin_client import SlackAdminClient
 from app.clients.snowflake_client import SnowflakeClient
 from app.clients.swg_clients import NetskopeClient, ZscalerClient
 from app.clients.velociraptor_client import VelociraptorClient
+from app.clients.wazuh_client import DEFAULT_BLOCK_COMMAND, WazuhClient
 
 
 def _aws_client(params: dict) -> AWSSecurityGroupsClient | None:
@@ -170,6 +171,39 @@ def _fortigate_client(params: dict) -> FortiGateClient | None:
         api_token=token,
         vdom=params.get("fgt_vdom", "root"),
         verify_tls=bool(params.get("fgt_verify_tls", True)),
+    )
+
+
+#: Every key the factory below reads, so a dry run strips all of them.
+WAZUH_CLIENT_PARAM_KEYS = (
+    "wazuh_manager_url",
+    "wazuh_manager_username",
+    "wazuh_manager_password",
+    "wazuh_block_command",
+    "wazuh_indexer_url",
+    "wazuh_indexer_username",
+    "wazuh_indexer_password",
+    "wazuh_index_pattern",
+    "wazuh_verify_tls",
+)
+
+
+def _wazuh_client(params: dict) -> WazuhClient | None:
+    manager_url = params.get("wazuh_manager_url")
+    username = params.get("wazuh_manager_username")
+    password = params.get("wazuh_manager_password")
+    if not (manager_url and username and password):
+        return None
+    return WazuhClient(
+        manager_url=manager_url,
+        username=username,
+        password=password,
+        block_command=params.get("wazuh_block_command") or DEFAULT_BLOCK_COMMAND,
+        indexer_url=params.get("wazuh_indexer_url") or "",
+        indexer_username=params.get("wazuh_indexer_username") or "",
+        indexer_password=params.get("wazuh_indexer_password") or "",
+        index_pattern=params.get("wazuh_index_pattern") or "wazuh-alerts-*",
+        verify_tls=bool(params.get("wazuh_verify_tls", True)),
     )
 
 
@@ -473,6 +507,7 @@ __all__ = [
     "SLACK_ADMIN_CLIENT_PARAM_KEYS",
     "SNOWFLAKE_CLIENT_PARAM_KEYS",
     "VELOCIRAPTOR_PARAM_KEYS",
+    "WAZUH_CLIENT_PARAM_KEYS",
     "ZSCALER_CLIENT_PARAM_KEYS",
     "_ai_gateway_client",
     "_anthropic_admin_client",
@@ -489,6 +524,7 @@ __all__ = [
     "_slack_admin_client",
     "_snowflake_client",
     "_velociraptor_client",
+    "_wazuh_client",
     "_zscaler_client",
     "_cloudflare_client",
     "_cloudtrail_client",

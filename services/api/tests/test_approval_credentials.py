@@ -75,7 +75,7 @@ async def test_a_resolved_integration_is_sent_on_approve_and_named_on_the_row(mo
 
     async def _decide(**kwargs):
         decided.append(kwargs)
-        return {"status": "running"}
+        return {"status": "running", "output": {"summary": "Collection started."}}
 
     monkeypatch.setattr(endpoint, "resolve_action_credentials", _resolve)
     monkeypatch.setattr(endpoint, "submit_action", _submit)
@@ -90,5 +90,6 @@ async def test_a_resolved_integration_is_sent_on_approve_and_named_on_the_row(mo
         "action_status": "running",
         "blast_radius": None,
         "vendor_id": "velociraptor",
+        "summary": "Collection started.",
     }
     assert "auth_config" not in str(out)

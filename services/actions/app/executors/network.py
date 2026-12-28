@@ -13,6 +13,8 @@ this order when their credentials are present in
 2. **Palo Alto PAN-OS** — credentials prefixed ``panos_``.
 3. **Fortinet FortiGate** — credentials prefixed ``fgt_``.
 4. **Cloudflare WAF / Gateway** — credentials prefixed ``cf_``.
+5. **Wazuh active response** — credentials prefixed ``wazuh_``. Blocks on the
+   hosts that run a Wazuh agent, not in the network.
 
 The order matters: AWS lives in the data plane (it's closest to
 the workloads operators are usually defending), then the on-prem
@@ -35,6 +37,8 @@ Credential reference
 * ``fgt_host``, ``fgt_api_token``, ``fgt_address_group``, ``fgt_vdom`` (opt)
 * ``cf_api_token``, ``cf_zone_id`` (for zone-scope IP block),
   ``cf_account_id`` + ``cf_block_list_id`` (for DNS sinkhole)
+* ``wazuh_manager_url``, ``wazuh_manager_username``, ``wazuh_manager_password``;
+  the rest are listed in :mod:`app.clients.wazuh_client`
 """
 
 from __future__ import annotations
@@ -54,6 +58,7 @@ from app.clients.factories import (  # noqa: F401
     _cloudflare_client,
     _fortigate_client,
     _panos_client,
+    _wazuh_client,
 )
 from app.executors.base import _SIM_FUNNEL_CTA, BaseExecutor
 from app.models.action import ActionRequest, ActionResult, ActionStatus, BlastRadius
@@ -183,6 +188,28 @@ class BlockIPExecutor(BaseExecutor):
                     completed_at=datetime.utcnow(),
                 )
 
+        wazuh = _wazuh_client(request.parameters)
+        if wazuh:
+            try:
+                result = await wazuh.block_ip(ip=ip)
+                return ActionResult(
+                    action_id=request.id,
+                    status=ActionStatus.COMPLETED,
+                    blast_radius=BlastRadius.MEDIUM,
+                    output=result,
+                    rollback_data={"ip": ip, "expires_at": result["expires_at"], "vendor": "wazuh"},
+                    completed_at=datetime.utcnow(),
+                )
+            except Exception as exc:
+                logger.error("block_ip.wazuh.failed", ip=ip, error=str(exc))
+                return ActionResult(
+                    action_id=request.id,
+                    status=ActionStatus.FAILED,
+                    blast_radius=BlastRadius.MEDIUM,
+                    error=str(exc),
+                    completed_at=datetime.utcnow(),
+                )
+
         logger.warning(
             "block_ip.simulation",
             ip=ip,
@@ -197,7 +224,9 @@ class BlockIPExecutor(BaseExecutor):
                 "action": "block_ip",
                 "ip": ip,
                 "firewall_rule_id": f"SIM-BLOCK-{ip.replace('.', '-')}",
-                "note": ("Simulation mode — provide aws_*/panos_*/fgt_*/cf_* credentials to enable live execution." + _SIM_FUNNEL_CTA),
+                "note": (
+                    "Simulation mode — provide aws_*/panos_*/fgt_*/cf_*/wazuh_* credentials to enable live execution." + _SIM_FUNNEL_CTA
+                ),
             },
             rollback_data={"ip": ip, "rule_type": "block_ip"},
             completed_at=datetime.utcnow(),
@@ -216,6 +245,11 @@ class BlockIPExecutor(BaseExecutor):
         ip = result.rollback_data.get("ip")
         vendor = result.rollback_data.get("vendor")
         logger.info("Rolling back block_ip", ip=ip, vendor=vendor)
+
+        if vendor == "wazuh":
+            # Nothing to call: the agents lift it when it expires.
+            logger.warning("block_ip.rollback.unsupported", ip=ip, vendor=vendor, expires_at=result.rollback_data.get("expires_at"))
+            return False
 
         if vendor == "aws_sg" and result.rollback_data.get("sg_id"):
             sg_id = result.rollback_data["sg_id"]
@@ -239,11 +273,15 @@ async def read_back_blocked_ip(ip: str, params: dict) -> bool | None:
     is present, False when the rule set is readable and the IP is absent (the
     block silently did not take, or was removed), and None when we cannot tell.
 
-    Only AWS security groups expose a read-back today. The PAN-OS, FortiGate
-    and Cloudflare arms return None rather than a guess, because reporting
-    VERIFIED without a confirming query is the exact failure this is meant to
-    prevent.
+    AWS security groups can be read back, and Wazuh agents log each block they
+    apply. The PAN-OS, FortiGate and Cloudflare arms return None rather than a
+    guess, because reporting VERIFIED without a confirming query is the exact
+    failure this is meant to prevent.
     """
+    wazuh = _wazuh_client(params)
+    if wazuh is not None:
+        # A missing record may only be late, so it is never read as "not blocked".
+        return True if await wazuh.blocking_agents(ip) else None
     aws = _aws_client(params)
     if aws is None:
         return None

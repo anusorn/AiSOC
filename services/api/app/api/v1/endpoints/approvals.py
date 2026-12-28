@@ -37,7 +37,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import SERVICE_TENANT_HEADER, AuthUser, require_permission
@@ -349,6 +349,43 @@ async def get_approval(
     return ApprovalResponse.model_validate(row)
 
 
+async def _same_question_pending(body: ApprovalCreateRequest, user: AuthUser, db: AsyncSession) -> AgentApproval | None:
+    """The open approval that already asks for exactly this, if there is one.
+
+    One attacker sets off many alerts, and each runs the same playbook. Without
+    this the reviewer gets a card per alert and the same block runs once per
+    card. Every waiting run points at the shared card, so one decision resumes
+    them all. Only requests that name an action are compared: two approvals
+    that gate a human step may read alike and still be different questions.
+    """
+    action = body.action or {}
+    action_type, target = action.get("action_type"), action.get("target")
+    if user.role != "api_service" or not isinstance(action_type, str) or not isinstance(target, str):
+        return None
+    vendor = str(action.get("vendor_id") or "")
+    # Two alerts triaged at once would otherwise both find nothing.
+    key = f"approval:{user.tenant_id}:{body.requested_by}:{action_type}:{target}:{vendor}"
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+    rows = await db.execute(
+        select(AgentApproval)
+        .where(
+            AgentApproval.tenant_id == user.tenant_id,
+            AgentApproval.status == "pending",
+            AgentApproval.requested_by == body.requested_by,
+            AgentApproval.action["action_type"].astext == action_type,
+            AgentApproval.action["target"].astext == target,
+            func.coalesce(AgentApproval.action["vendor_id"].astext, "") == vendor,
+            or_(AgentApproval.expires_at.is_(None), AgentApproval.expires_at > datetime.now(UTC)),
+        )
+        .order_by(AgentApproval.created_at)
+    )
+    for row in rows.scalars():
+        kept = (row.action or {}).get("parameters") or {}
+        if kept == (action.get("parameters") or {}):
+            return row
+    return None
+
+
 # `approvals:write` rather than `cases:write`, and the difference is the whole
 # reason it exists. The agents service's playbook engine must open an approval
 # when a step needs human sign-off, and it reaches this route on the shared
@@ -376,6 +413,10 @@ async def create_approval(
     notification via the realtime service so the PWA buzzes the right
     on-call analyst.
     """
+    existing = await _same_question_pending(body, user, db)
+    if existing is not None:
+        return ApprovalResponse.model_validate(existing)
+
     row = AgentApproval(
         tenant_id=user.tenant_id,
         run_id=body.run_id,
@@ -737,7 +778,18 @@ async def _dispatch_decision(
         # Which integration it ran against, or that none was configured. The
         # secret itself is never on the row.
         "vendor_id": (credentials or {}).get("vendor_id") or "",
+        "summary": _outcome_sentence(result),
     }
+
+
+def _outcome_sentence(result: dict[str, Any]) -> str:
+    """What the executor says happened, for the person who just approved it."""
+    output = result.get("output")
+    output = output if isinstance(output, dict) else {}
+    for value in (output.get("summary"), result.get("error"), output.get("error"), output.get("message"), output.get("note")):
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:500]
+    return ""
 
 
 async def _dispatch_undo_decision(

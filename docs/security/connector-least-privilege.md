@@ -47,6 +47,18 @@ Existing connectors are `response`, which is what every connector could do befor
 - Contain: SIEM connectors are read-oriented; no write scope unless a notable-update action is enabled.
 - Do NOT grant: admin/`sc_admin`.
 
+## Wazuh
+
+- Read/detect: indexer role with `read` on `wazuh-alerts-*` and `cluster:monitor/health`.
+- Contain (only if enabled): manager API policy allowing `agent:read` and `active-response:command`. This account can start any active response the manager knows, not only the block.
+- Do NOT grant: the indexer's `admin` account, the manager API's `administrator` role.
+
+## Fortinet FortiGate
+
+- Read/detect: none, this connector reads no logs.
+- Contain (only if enabled): API administrator with a custom access profile (firewall address objects read-write, everything else none) and a trusted host set to the AiSOC server.
+- Do NOT grant: `super_admin`, `prof_admin`.
+
 ## Audit
 
 Review every connector PR against this principle and record the connector's minimum scope in its docs page under `apps/docs/docs/connectors/<id>.md`. The enforcement above is proven through the production app against live Postgres in `services/api/tests/test_connector_credential_roles_live.py`: a telemetry credential is refused a response verb, still performs reads, loses to a response credential for the same vendor, and fails an approved action with the diagnostic instead of simulating it. It does not contact a vendor, so it does not prove a given vendor account holds only the permissions listed here; that remains the operator's configuration. The vault threat model that motivates this is in [`platform-threat-model.md`](platform-threat-model.md).

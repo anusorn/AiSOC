@@ -40,7 +40,7 @@ from uuid import uuid4
 
 import structlog
 
-from app.clients.factories import VELOCIRAPTOR_PARAM_KEYS
+from app.clients.factories import VELOCIRAPTOR_PARAM_KEYS, WAZUH_CLIENT_PARAM_KEYS
 from app.executors import siem
 from app.executors.base import BaseExecutor
 from app.executors.chatops import ChatOpsVerifyExecutor
@@ -955,7 +955,7 @@ class FortiGateBlockIP(_LegacyExecutorAdapter):
     requires_credentials = True
     _legacy_executor = BlockIPExecutor()
     _legacy_action_type = ActionType.BLOCK_IP
-    _credential_keys = ("fgt_host", "fgt_api_token", "fgt_address_group")
+    _credential_keys = ("fgt_host", "fgt_api_token", "fgt_address_group", "fgt_vdom", "fgt_verify_tls")
 
 
 @apply_contract
@@ -967,6 +967,17 @@ class CloudflareBlockIP(_LegacyExecutorAdapter):
     _legacy_executor = BlockIPExecutor()
     _legacy_action_type = ActionType.BLOCK_IP
     _credential_keys = ("cf_api_token", "cf_zone_id")
+
+
+@apply_contract
+class WazuhBlockIP(_LegacyExecutorAdapter):
+    vendor_id = "wazuh"
+    capability = "block_ip"
+    description = "Block an IP on every Linux host that runs a Wazuh agent, for a limited time."
+    requires_credentials = True
+    _legacy_executor = BlockIPExecutor()
+    _legacy_action_type = ActionType.BLOCK_IP
+    _credential_keys = WAZUH_CLIENT_PARAM_KEYS
 
 
 @apply_contract
@@ -1407,6 +1418,7 @@ _BUILTIN_ADAPTERS: tuple[type[LiveActionExecutor], ...] = (
     PanOsBlockIP,
     FortiGateBlockIP,
     CloudflareBlockIP,
+    WazuhBlockIP,
     JiraCreateTicket,
     ServiceNowCreateTicket,
     PagerDutyCreateTicket,

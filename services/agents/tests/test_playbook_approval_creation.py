@@ -248,3 +248,65 @@ async def test_the_stub_refuses_a_credential_it_does_not_hold(api_stub: type[_Ap
         )
 
     assert (wrong_token.status_code, no_tenant.status_code, no_permission.status_code) == (401, 403, 403)
+
+
+def _block_run(context: dict[str, Any], **params: Any) -> tuple[Playbook, dict[str, Any]]:
+    step = PlaybookStep(
+        id="s1",
+        name="Block {{src_ip}}",
+        type=StepType.APPROVAL,
+        params={"action_type": "block_ip", "vendor_id": "wazuh", "risk_level": "high", "message": "{{title}}."} | params,
+    )
+    return Playbook(id="pb1", name="Block", steps=[step]), {"tenant_id": TENANT, "title": "Brute force"} | context
+
+
+@pytest.mark.asyncio
+async def test_an_approval_can_carry_the_action_it_authorises(api_stub: type[_ApiStub], suspensions: list[dict[str, Any]]) -> None:
+    alert_id = "bbbbbbbb-0000-0000-0000-0000000000de"
+    playbook, context = _block_run({"src_ip": "203.0.113.9", "alert_id": alert_id})
+    async with httpx.AsyncClient() as http:
+        await engine_module._suspend_for_approval(PlaybookRun(playbook, context), playbook.steps[0], 0, http)
+
+    body = api_stub.received[-1]["body"]
+    assert body["action"] == {"action_type": "block_ip", "target": "203.0.113.9", "parameters": {}, "vendor_id": "wazuh"}
+    assert (body["title"], body["summary"], body["risk_level"]) == ("Block 203.0.113.9", "Brute force.", "high")
+    assert body["alert_id"] == alert_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["10.0.0.5", "172.20.1.1", "192.168.1.4", "127.0.0.1", "fe80::1", "fd00::1", "example.com", ""])
+async def test_a_block_with_no_outside_address_asks_nobody(
+    source: str, api_stub: type[_ApiStub], suspensions: list[dict[str, Any]]
+) -> None:
+    playbook, context = _block_run({"src_ip": source})
+    run = await engine_module.PlaybookEngine().run(playbook, context)
+    assert [r["status"] for r in run.step_results] == ["skipped"]
+    assert run.step_results[0]["result"]["reason"]
+    assert not api_stub.received and not suspensions
+
+
+@pytest.mark.asyncio
+async def test_the_destination_is_asked_about_when_only_it_is_outside(api_stub: type[_ApiStub], suspensions: list[dict[str, Any]]) -> None:
+    """A firewall logs an inside machine reaching a bad server with the inside machine as the source."""
+    playbook, context = _block_run({"src_ip": "192.168.1.4", "dst_ip": "203.0.113.9"}, outside_address=True, message="Block {{target}}?")
+    async with httpx.AsyncClient() as http:
+        await engine_module._suspend_for_approval(PlaybookRun(playbook, context), playbook.steps[0], 0, http)
+    body = api_stub.received[-1]["body"]
+    assert (body["action"]["target"], body["summary"]) == ("203.0.113.9", "Block 203.0.113.9?")
+
+    both_inside = context | {"dst_ip": "10.0.0.1"}
+    assert engine_module._approval_action(playbook.steps[0], both_inside)[0] is None
+    not_opted_in, _ = _block_run({})
+    assert engine_module._approval_action(not_opted_in.steps[0], context)[0] is None
+
+
+def test_an_author_can_allow_internal_addresses() -> None:
+    playbook, context = _block_run({"src_ip": "10.0.0.5"}, allow_internal=True)
+    action, _ = engine_module._approval_action(playbook.steps[0], context)
+    assert action is not None and action["target"] == "10.0.0.5"
+
+
+@pytest.mark.parametrize("action_type", ["approval", "http", "no_such_verb"])
+def test_only_response_verbs_can_be_asked_for(action_type: str) -> None:
+    playbook, context = _block_run({"src_ip": "203.0.113.9"}, action_type=action_type)
+    assert engine_module._approval_action(playbook.steps[0], context)[0] is None

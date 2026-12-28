@@ -53,3 +53,23 @@ config_schema:
         self-signed lab clusters; production deployments must install the
         CA chain instead.
       default: true
+    include_sca:
+      type: boolean
+      description: "Also raise Wazuh's configuration checks as alerts, often a hundred or more per new host."
+      default: false
+    manager_url:
+      type: string
+      description: >
+        Wazuh manager API, port 55000. Fill in the manager fields only to let
+        approved actions block an address on hosts that run a Wazuh agent.
+    manager_username:
+      type: string
+      description: "Manager API user with agent:read and active-response:command and nothing else."
+    manager_password:
+      type: string
+      description: "Manager API password."
+      secret: true
+    block_command:
+      type: string
+      description: "Active response as the manager's ar.conf names it: command and seconds."
+      default: firewall-drop3600

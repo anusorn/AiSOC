@@ -230,9 +230,14 @@ findings are reconciled state that re-converges on later polls.
 | `min_rule_level` | Minimum Rule Level | number | no | `7` | Drop alerts with rule.level below this value at ingest. Default 7 keeps low-signal noise out of the lake; lower to 3 for full audit coverage. |
 | `verify_tls` | Verify TLS Certificate | boolean | no | `True` | Disable only for self-signed lab clusters. Production deployments must install the CA chain. |
 | `vuln_mode` | Vulnerability Events | select | no | `inventory` | Where vulnerability-detector events go. 'inventory' (default) routes them to the asset vulnerability inventory with patch-window due dates per docs/cve-patch-policy.md; only CVSS>9, KEV, or overdue findings raise alerts. 'alerts' keeps the legacy behaviour of one alert per scan finding. · one of: `inventory`, `alerts` |
+| `include_sca` | Include Configuration Checks | boolean | no | `False` | Wazuh's configuration assessment raises an alert for each failed check, often a hundred or more per new host. They are settings to review, not attacks, and would queue ahead of real alerts. |
+| `manager_url` | Wazuh Manager URL (for blocking) | string | no | — | Fill in the four manager fields only to let approved actions block an address on the hosts that run a Wazuh agent. |
+| `manager_username` | Manager API Username | string | no | — | Give it agent:read and active-response:command and nothing else. |
+| `manager_password` | Manager API Password | secret | no | — | **encrypted at rest** |
+| `block_command` | Block Command | string | no | `firewall-drop3600` | The active response as the manager's ar.conf names it: command and seconds. One without a timeout is refused. |
 
 :::note Credential handling
-`password` is encrypted at rest by the credential vault before the row is written, and decrypted only at poll time. The value is never logged and never returned by the API. See [credential vault](../operations/credentials.md).
+`password`, `manager_password` are encrypted at rest by the credential vault before the row is written, and decrypted only at poll time. The value is never logged and never returned by the API. See [credential vault](../operations/credentials.md).
 :::
 
 <!-- END GENERATED FIELD REFERENCE -->

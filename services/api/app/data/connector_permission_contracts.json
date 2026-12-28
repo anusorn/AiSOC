@@ -39,6 +39,20 @@
       "telemetry": ["search/query role on the relevant indexes only"],
       "response": ["write scope only if a notable-update action is enabled"],
       "never": ["admin", "sc_admin"]
+    },
+    {
+      "vendor": "Wazuh",
+      "connector_types": ["wazuh"],
+      "telemetry": ["read on wazuh-alerts-*", "cluster:monitor/health"],
+      "response": ["agent:read", "active-response:command"],
+      "never": ["admin", "administrator"]
+    },
+    {
+      "vendor": "Fortinet FortiGate",
+      "connector_types": ["fortigate"],
+      "telemetry": ["none, this connector reads no logs"],
+      "response": ["custom access profile with firewall address objects read-write and everything else none", "trusted host set to the AiSOC server"],
+      "never": ["super_admin", "prof_admin"]
     }
   ]
 }

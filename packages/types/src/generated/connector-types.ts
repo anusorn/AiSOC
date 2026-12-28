@@ -4,10 +4,10 @@
 // Every `connector_type` the ingest normalizer resolves, derived from the
 // registry that decides what the platform can ingest:
 //
-//   100  connector ids declared in services/connectors (_CONNECTOR_CLASSES)
+//   101  connector ids declared in services/connectors (_CONNECTOR_CLASSES)
 //     7  connectorProfiles keys no connector declares under that spelling
 //     5  alternate spellings connectorTypeCanonical folds onto a declared id
-//   112  total
+//   113  total
 //
 // The union used to be written by hand, which is how ten members came to name
 // nothing: `ibm_qradar` reached no profile and no connector, so strict mode
@@ -60,6 +60,7 @@ export const CONNECTOR_TYPES = [
   "extrahop",              // registry
   "falco",                 // registry
   "fleetdm",               // registry
+  "fortigate",             // registry
   "gcp_cloud_audit",       // registry
   "gcp_pubsub",            // registry
   "gcp_scc",               // registry

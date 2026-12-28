@@ -1,0 +1,37 @@
+id: fortigate
+name: Fortinet FortiGate Connector
+version: "1.0.0"
+plugin_type: connector
+tier: stable
+description: >
+  Block and unblock addresses on a FortiGate by editing one address group that
+  a deny policy uses. Reads no logs; send those by syslog to the SIEM AiSOC
+  reads.
+author: AiSOC Core Team
+tags: [network, firewall, fortinet, fortigate, response]
+homepage: https://github.com/beenuar/AiSOC/tree/main/services/connectors/app/connectors/fortigate.py
+license: AGPL-3.0-only
+min_aisoc_version: "4.0.0"
+config_schema:
+  type: object
+  required: [host, api_token, address_group]
+  properties:
+    host:
+      type: string
+      description: "Host name or IP of the FortiGate's HTTPS administration, with the port when it is not 443."
+    api_token:
+      type: string
+      description: "REST API token of an administrator that may edit address objects only."
+      secret: true
+    address_group:
+      type: string
+      description: "Existing address group that a deny policy uses."
+      default: aisoc-blocked
+    vdom:
+      type: string
+      description: "VDOM the group is in."
+      default: root
+    verify_tls:
+      type: boolean
+      description: "Verify the FortiGate's certificate."
+      default: true

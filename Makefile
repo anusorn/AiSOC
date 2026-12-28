@@ -36,8 +36,14 @@ PYTHON  ?= python3
 # written by `make wazuh-up`, so its presence means this deployment is linked
 # to that stack, and every command has to agree: an `up` without the overlay
 # would quietly recreate `connectors` off the shared network.
-COMPOSE ?= docker compose $(shell files=; test -f docker-compose.ports.yml && files="$$files -f docker-compose.ports.yml"; test -f infra/compose/wazuh/.env && files="$$files -f infra/compose/docker-compose.wazuh.yml"; test -n "$$files" && printf -- '%s' "-f docker-compose.yml$$files")
+#
+# cve-mcp and the simulated FortiGate work the same way. AISOC_BUNDLED_LLM=0 in
+# .env leaves out Ollama, for a deployment that uses a hosted model.
+COMPOSE ?= docker compose $(shell files=; test -f docker-compose.ports.yml && files="$$files -f docker-compose.ports.yml"; test -f infra/compose/wazuh/.env && files="$$files -f infra/compose/docker-compose.wazuh.yml"; test -f infra/compose/cve-mcp/.env && files="$$files -f infra/compose/docker-compose.cve-mcp.yml"; test -f infra/compose/fortigate-sim/.env && files="$$files -f infra/compose/docker-compose.fortigate-sim.yml"; grep -qs "^AISOC_BUNDLED_LLM=0" .env && files="$$files -f infra/compose/docker-compose.hosted-llm.yml"; test -n "$$files" && printf -- '%s' "-f docker-compose.yml$$files")
 WAZUH_COMPOSE = docker compose -f infra/compose/wazuh/docker-compose.yml
+# A first start on a slow disk takes several times longer than on an SSD.
+WAZUH_WAIT_SECONDS ?= 1800
+WAIT_SECONDS ?= 180
 # Pass a command string as one shell argument without consuming its own quotes.
 shell_quote = '$(subst ','"'"',$(1))'
 PROFILE ?=
@@ -109,6 +115,13 @@ help:
 	@echo "    make wazuh-smoke    Fake an SSH attack in Wazuh and wait for it in AiSOC"
 	@echo "    make wazuh-status   Show the Wazuh containers (also: wazuh-logs, wazuh-down)"
 	@echo "    make wazuh-clean    Delete the Wazuh stack and all its data"
+	@echo ""
+	@echo "  The whole lab (docs/soc-lab.md)"
+	@echo "    make up-soc         Wazuh, AiSOC and cve-mcp, connected"
+	@echo "    make fortigate-sim  Add a simulated FortiGate to block on"
+	@echo "    make demo-agent     Add a small Linux container with a Wazuh agent to block on"
+	@echo "    make fortigate-logs Send FortiGate-format logs to Wazuh"
+	@echo "    make block-smoke    Attack log in, approval, block, checked end to end"
 	@echo ""
 	@echo "  Upgrading"
 	@echo "    make upgrade        Back up, apply pending migrations, then start the new code."
@@ -382,13 +395,20 @@ _llm_note:
 #     the checkout. Nothing publishes that tag. Unchanged services come from the
 #     build cache. Built here rather than with `pull_policy: build`, which also
 #     rebuilds on every `compose run` and mixes the build log into its output.
+#     AISOC_BUILD_ONE_BY_ONE=1 trades time for memory on a small machine.
 _refresh:
 	@version="$${AISOC_VERSION:-$$(sed -n 's/^AISOC_VERSION=//p' .env 2>/dev/null | tail -1)}"; \
 	version="$${version:-latest}"; \
 	policy="$${AISOC_PULL_POLICY:-$$(sed -n 's/^AISOC_PULL_POLICY=//p' .env 2>/dev/null | tail -1)}"; \
 	if [ "$$version" = "local-fixes" ]; then \
 	  echo "AISOC_VERSION=$$version — building the images from this checkout."; \
-	  AISOC_BUILD_VERSION=$$(cat VERSION 2>/dev/null) $(COMPOSE) $(PROFILE_ARG) build; \
+	  if [ "$(AISOC_BUILD_ONE_BY_ONE)" = "1" ]; then \
+	    for service in $$($(COMPOSE) $(PROFILE_ARG) config --services); do \
+	      AISOC_BUILD_VERSION=$$(cat VERSION 2>/dev/null) $(COMPOSE) $(PROFILE_ARG) build "$$service" || exit 1; \
+	    done; \
+	  else \
+	    AISOC_BUILD_VERSION=$$(cat VERSION 2>/dev/null) $(COMPOSE) $(PROFILE_ARG) build; \
+	  fi; \
 	elif [ "$$policy" = "never" ]; then \
 	  echo "AISOC_PULL_POLICY=never — not contacting a registry; running whatever is local."; \
 	elif [ "$$version" = "latest" ] || [ "$$version" = "main" ] || [ "$$version" = "edge" ]; then \
@@ -639,7 +659,7 @@ _ports:
 OPTIONAL_SERVICES := ^(ollama|ollama-pull|litellm)$$
 
 _wait:
-	@for i in $$(seq 1 60); do \
+	@for i in $$(seq 1 $$(($(WAIT_SECONDS) / 3))); do \
 	  status=$$($(COMPOSE) $(PROFILE_ARG) ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null); \
 	  pending=$$(echo "$$status" | awk -F'|' '$$3=="starting"{print $$1}'); \
 	  broken=$$(echo "$$status" | awk -F'|' '($$2=="exited"&&$$4!="0")||$$2=="dead"||$$2=="restarting"||$$3=="unhealthy"{print $$1}' \
@@ -663,7 +683,7 @@ _wait:
 	  [ -z "$$pending" ] && exit 0; \
 	  sleep 3; \
 	done; \
-	echo "Still not healthy after 3 minutes: $$pending"; \
+	echo "Still not healthy after $(WAIT_SECONDS) seconds: $$pending"; \
 	echo "Run 'make doctor' to find out why."; \
 	exit 1
 
@@ -785,7 +805,7 @@ up-wazuh: wazuh-up
 
 wazuh-up:
 	@$(PYTHON) scripts/wazuh_stack.py init
-	$(WAZUH_COMPOSE) up -d --wait --wait-timeout 900
+	$(WAZUH_COMPOSE) up -d --wait --wait-timeout $(WAZUH_WAIT_SECONDS)
 	@echo ""
 	@echo "  Wazuh:    https://$$($(WAZUH_COMPOSE) port wazuh.dashboard 5601)  (self-signed; user admin)"
 	@echo "  Password: WAZUH_INDEXER_PASSWORD in infra/compose/wazuh/.env"
@@ -805,14 +825,61 @@ wazuh-logs:
 	$(WAZUH_COMPOSE) logs -f --tail=200 $(SERVICE)
 
 wazuh-down:
-	$(WAZUH_COMPOSE) down
+	$(WAZUH_COMPOSE) --profile demo down
+
+# ── The lab: Wazuh, AiSOC, cve-mcp and a simulated FortiGate ───────────────
+#
+# Guide: docs/soc-lab.md. Each target sets up one part and can be repeated.
+.PHONY: up-soc cve-mcp-up cve-mcp-down fortigate-sim fortigate-sim-down fortigate-logs demo-agent block-smoke
+SOC_ADDONS = @AISOC_COMPOSE="$(COMPOSE)" $(PYTHON) scripts/soc_addons.py
+
+up-soc: up-wazuh cve-mcp-up
+
+# The recipes call make again so that COMPOSE sees the file `init` has written.
+cve-mcp-up:
+	$(SOC_ADDONS) cve-mcp-init
+	@$(MAKE) --no-print-directory _cve_mcp_start
+
+_cve_mcp_start:
+	$(COMPOSE) up -d --build --wait cve-mcp
+	$(COMPOSE) up -d --wait api agents connectors
+	$(SOC_ADDONS) cve-mcp-connect
+
+cve-mcp-down:
+	$(COMPOSE) rm -sf cve-mcp
+	rm -f infra/compose/cve-mcp/.env
+	@echo "Removed. Run 'make up' to detach AiSOC from its network."
+
+fortigate-sim:
+	$(SOC_ADDONS) fortigate-init
+	@$(MAKE) --no-print-directory _fortigate_sim_start
+
+_fortigate_sim_start:
+	$(COMPOSE) up -d --wait fortigate-sim
+	$(COMPOSE) up -d --wait api agents connectors
+	$(SOC_ADDONS) fortigate-connect
+
+fortigate-sim-down:
+	$(COMPOSE) rm -sf fortigate-sim
+	rm -f infra/compose/fortigate-sim/.env
+	@echo "Removed. Run 'make up', and delete the connector 'FortiGate (simulated)' in the console."
+
+# ARGS="ips admin vpn deny --ip 203.0.113.9"
+fortigate-logs:
+	@$(PYTHON) scripts/fortigate_sim.py logs $(ARGS)
+
+demo-agent:
+	$(WAZUH_COMPOSE) --profile demo up -d --build --wait demo-agent
+
+block-smoke:
+	$(SOC_ADDONS) block-smoke $(ARGS)
 
 # Deletes Wazuh's alerts, agents' keys, certificates and passwords. AiSOC
 # keeps running; the next `make up` detaches it. The placeholders let compose
 # parse the file when .env, and the passwords it requires, are already gone.
 wazuh-clean:
 	env WAZUH_INDEXER_PASSWORD=- WAZUH_READER_PASSWORD=- WAZUH_DASHBOARD_PASSWORD=- \
-	  WAZUH_API_PASSWORD=- WAZUH_ENROLLMENT_PASSWORD=- $(WAZUH_COMPOSE) down -v
+	  WAZUH_API_PASSWORD=- WAZUH_ENROLLMENT_PASSWORD=- $(WAZUH_COMPOSE) --profile demo down -v
 	rm -f infra/compose/wazuh/.env
 	@echo "Wazuh and its data deleted. Run 'make up' to detach AiSOC from it."
 

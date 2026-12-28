@@ -16,6 +16,8 @@ covered by integration smoke tests in the docker-compose harness.
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -252,3 +254,25 @@ def test_normalize_unreadable_rule_level_says_nothing():
     hit["_source"]["rule"]["level"] = "not-a-number"
     assert hit["_source"]["rule"]["level"] == "not-a-number"
     assert connector.normalize(hit)["risk_score"] is None
+
+
+def test_a_firewall_logging_through_the_manager_is_named_as_itself():
+    hit = _hit()
+    hit["_source"] |= {
+        "agent": {"id": "000", "name": "wazuh.manager"},
+        "data": {"devname": "FGT-SIM", "remip": "203.0.113.9"},
+    }
+    event = WazuhConnector("https://siem", "u", "p").normalize(hit)
+    assert (event["host"], event["src_ip"]) == ("FGT-SIM", "203.0.113.9")
+
+    hit["_source"]["agent"] = {"id": "007", "name": "web"}
+    assert WazuhConnector("https://siem", "u", "p").normalize(hit)["host"] == "web"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_sca", [False, True])
+async def test_configuration_checks_are_left_out_unless_asked_for(respx_mock, include_sca):
+    route = respx_mock.post(url__regex=r".*/_search.*").mock(return_value=httpx.Response(200, json={"hits": {"hits": []}}))
+    await WazuhConnector("https://siem", "u", "p", include_sca=include_sca, vuln_mode="alerts").fetch_alerts()
+    excluded = json.loads(route.calls[0].request.content)["query"]["bool"]["must_not"]
+    assert ({"term": {"rule.groups": "sca"}} in excluded) is not include_sca

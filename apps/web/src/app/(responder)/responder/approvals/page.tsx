@@ -29,7 +29,8 @@ export default function ResponderApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [scope, setScope] = useState<ScopeFilter>('mine');
+  const [scope, setScope] = useState<ScopeFilter>('all');
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   const load = useCallback(
     async (mode: 'initial' | 'refresh') => {
@@ -110,8 +111,8 @@ export default function ResponderApprovalsPage() {
         </button>
       </div>
 
-      {/* Scope toggle: mine vs everyone. Defaults to "mine" since most of the
-          time the on-call cares about their own queue. */}
+      {/* Scope toggle: mine vs everyone. "Mine" lists only approvals that name
+          this user, and playbooks name nobody, so it would open empty. */}
       <div className="mb-3 inline-flex rounded-full bg-zinc-900/70 border border-zinc-800 p-0.5 text-xs">
         {(['mine', 'all'] as ScopeFilter[]).map((s) => (
           <button
@@ -136,6 +137,21 @@ export default function ResponderApprovalsPage() {
         </div>
       ) : null}
 
+      {outcome ? (
+        <div
+          role="status"
+          className={clsx(
+            'rounded-xl border px-4 py-3 text-sm mb-3',
+            outcome.ok
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+              : 'border-amber-500/40 bg-amber-500/10 text-amber-200',
+          )}
+        >
+          <p className="font-medium">{outcome.title}</p>
+          <p className="mt-0.5 text-xs">{outcome.detail}</p>
+        </div>
+      ) : null}
+
       {loading ? (
         <SkeletonList />
       ) : sorted.length === 0 ? (
@@ -144,13 +160,52 @@ export default function ResponderApprovalsPage() {
         <ul className="space-y-2">
           {sorted.map((req) => (
             <li key={req.id}>
-              <ApprovalCard req={req} onChanged={() => void load('refresh')} />
+              <ApprovalCard
+                req={req}
+                onChanged={(decided) => {
+                  setOutcome(describeOutcome(decided));
+                  void load('refresh');
+                }}
+              />
             </li>
           ))}
         </ul>
       )}
     </div>
   );
+}
+
+interface Outcome {
+  ok: boolean;
+  title: string;
+  detail: string;
+}
+
+/**
+ * What the decision did. The card leaves the queue as soon as it is decided,
+ * so this is the only place the person who approved sees the result.
+ */
+function describeOutcome(decided: ApprovalRequest): Outcome {
+  const dispatch = (decided.action?.dispatch ?? {}) as {
+    state?: string;
+    action_status?: string;
+    summary?: string;
+  };
+  if (dispatch.state !== 'executed') {
+    return {
+      ok: true,
+      title: decided.title,
+      detail: decided.status === 'denied' ? 'Denied. Nothing was run.' : 'Approved.',
+    };
+  }
+  const ok = dispatch.action_status === 'completed';
+  return {
+    ok,
+    title: decided.title,
+    detail:
+      dispatch.summary ||
+      (ok ? 'Approved and run.' : `Approved, but the action is ${dispatch.action_status ?? 'unconfirmed'}.`),
+  };
 }
 
 function riskRank(level: ApprovalRequest['risk_level']): number {
@@ -173,7 +228,7 @@ function ApprovalCard({
   onChanged,
 }: {
   req: ApprovalRequest;
-  onChanged: () => void;
+  onChanged: (decided: ApprovalRequest) => void;
 }) {
   const tone = severityTone(req.risk_level);
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
@@ -188,8 +243,7 @@ function ApprovalCard({
     setBusy('approve');
     setError(null);
     try {
-      await responderApi.approve(req.id);
-      onChanged();
+      onChanged(await responderApi.approve(req.id));
     } catch (err) {
       console.error('[responder] approve failed', err);
       setError(err instanceof Error ? err.message : 'Approve failed');
@@ -205,8 +259,7 @@ function ApprovalCard({
     setBusy('deny');
     setError(null);
     try {
-      await responderApi.deny(req.id, 'Denied from mobile responder.');
-      onChanged();
+      onChanged(await responderApi.deny(req.id, 'Denied from mobile responder.'));
     } catch (err) {
       console.error('[responder] deny failed', err);
       setError(err instanceof Error ? err.message : 'Deny failed');

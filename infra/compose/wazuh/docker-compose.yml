@@ -3,9 +3,10 @@
 #   make up-wazuh        both stacks, linked, connector registered
 #   make wazuh-up        this stack only
 #
-# Two compose projects, one shared network. AiSOC's `connectors` service and
-# this stack's indexer are the only containers on `aisoc-siem`; the manager,
-# the dashboard and AiSOC's datastores cannot see each other.
+# Two compose projects, one shared network, `aisoc-siem`. On it are AiSOC's
+# `connectors` (reads alerts from the indexer) and `actions` (sends approved
+# blocks to the manager), and this stack's indexer and manager. The dashboard
+# and AiSOC's datastores are not on it.
 #
 # Pinned to 4.14 on purpose. The AiSOC connector reads `wazuh-alerts-*` and
 # `rule.level` from the 4.x indexer and has not been tested on Wazuh 5.
@@ -95,6 +96,11 @@ services:
       API_USERNAME: wazuh-wui
       API_PASSWORD: ${WAZUH_API_PASSWORD:?run make wazuh-up, which generates it}
       WAZUH_ENROLLMENT_PASSWORD: ${WAZUH_ENROLLMENT_PASSWORD:?run make wazuh-up, which generates it}
+      # How long an address stays blocked. Run `make wazuh-connect` after a change.
+      WAZUH_BLOCK_SECONDS: ${WAZUH_BLOCK_SECONDS:-3600}
+      # Who may send syslog. UDP has no login and its source can be forged, so
+      # name the devices themselves once you know their addresses.
+      WAZUH_SYSLOG_ALLOWED: ${WAZUH_SYSLOG_ALLOWED:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16}
     ulimits:
       nofile: { soft: 655360, hard: 655360 }
     ports:
@@ -102,7 +108,9 @@ services:
       # because that is where agents are; enrolment needs the password.
       - "${WAZUH_AGENT_BIND:-0.0.0.0}:1514:1514"
       - "${WAZUH_AGENT_BIND:-0.0.0.0}:1515:1515"
-    networks: [wazuh]
+      # Syslog from firewalls and other devices that cannot run an agent.
+      - "${WAZUH_SYSLOG_BIND:-0.0.0.0}:${WAZUH_SYSLOG_PORT:-514}:514/udp"
+    networks: [wazuh, siem]
     volumes:
       - manager-api:/var/ossec/api/configuration
       - manager-etc:/var/ossec/etc
@@ -117,6 +125,7 @@ services:
       - filebeat-var:/var/lib/filebeat
       - manager-certs:/etc/wazuh-certs:ro
       - ./setup/manager.sh:/entrypoint-scripts/10-aisoc.sh:ro
+      - ./setup/aisoc_rules.xml:/setup/aisoc_rules.xml:ro
     healthcheck:
       # The API answers 401 without a token, which is a healthy API.
       test:
@@ -160,6 +169,34 @@ services:
       retries: 30
       start_period: 60s
 
+  # `make demo-agent`: a small Linux machine for Wazuh to watch and to block
+  # on, for a lab that has no real one yet.
+  demo-agent:
+    <<: *restart
+    profiles: [demo]
+    build:
+      context: ./demo-agent
+      args:
+        WAZUH_VERSION: ${WAZUH_VERSION:-4.14.12}
+    image: aisoc-wazuh-demo-agent:${WAZUH_VERSION:-4.14.12}
+    hostname: demo-agent
+    depends_on:
+      wazuh.manager: { condition: service_healthy }
+    environment:
+      WAZUH_MANAGER: wazuh.manager
+      WAZUH_ENROLLMENT_PASSWORD: ${WAZUH_ENROLLMENT_PASSWORD}
+    # To add firewall rules inside its own network namespace, not the host's.
+    cap_add: [NET_ADMIN]
+    networks: [wazuh]
+    volumes:
+      # Its enrolment, so a rebuilt container stays the same agent.
+      - demo-agent-etc:/var/ossec/etc
+    healthcheck:
+      test: ["CMD", "grep", "-q", "status='connected'", "/var/ossec/var/run/wazuh-agentd.state"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
 networks:
   wazuh:
     driver: bridge
@@ -193,3 +230,4 @@ volumes:
   filebeat-etc:
   filebeat-var:
   dashboard-config:
+  demo-agent-etc:

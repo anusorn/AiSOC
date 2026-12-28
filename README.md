@@ -57,7 +57,7 @@ The [Technical Guide](https://raw.githubusercontent.com/beenuar/AiSOC/main/apps/
 
 Needs Docker Compose v2 with **8 GB memory and 20 GB free disk in the Docker VM**, plus `python3` (3.9+) and `bash`; `make doctor` checks all of it and [Installation](https://beenuar.github.io/AiSOC/docs/installation#requirements) says what each number was measured against. The first run downloads a ~2 GB model into a volume only `make clean` clears.
 
-**With Wazuh:** `make up-wazuh` also starts Wazuh 4.14 in its own Docker stack and connects it. See [docs/wazuh-docker.md](docs/wazuh-docker.md).
+**With Wazuh:** `make up-wazuh` also starts Wazuh 4.14 in its own Docker stack and connects it. See [docs/wazuh-docker.md](docs/wazuh-docker.md). `make up-soc` adds cve-mcp as well; blocking addresses, FortiGate logs and small laptops are in [docs/soc-lab.md](docs/soc-lab.md).
 
 `make up` also creates `.env` and generates the **seventeen** secrets in it — the credential vault, the session signing key, five
 service-to-service credentials, the agents worker's own API credential and four datastore passwords — then creates an administrator and prints its password, generated
@@ -95,7 +95,7 @@ curl -X POST http://localhost:8081/v1/ingest/batch \
        "title":"Encoded PowerShell from Office","host":"WIN-FIN-01"}]}'
 ```
 
-Or pull, by configuring one of **100 click-and-connect data connectors** in **Settings → Connectors** — Splunk, Sentinel,
+Or pull, by configuring one of **101 click-and-connect data connectors** in **Settings → Connectors** — Splunk, Sentinel,
 Elastic, CrowdStrike, Okta, AWS and Kubernetes audit among those with vendor-specific normalization and setup docs
 ([coverage](https://beenuar.github.io/AiSOC/docs/connectors/api-coverage)). Without a vendor profile a connector still ingests
 through a generic mapping resolving host, user and source IP.

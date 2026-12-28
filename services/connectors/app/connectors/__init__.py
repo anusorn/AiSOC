@@ -57,6 +57,7 @@ from app.connectors.exabeam import ExabeamConnector
 from app.connectors.extrahop import ExtraHopConnector
 from app.connectors.falco import FalcoConnector
 from app.connectors.fleetdm import FleetDMConnector
+from app.connectors.fortigate import FortiGateConnector
 from app.connectors.gcp_cloud_audit import GCPCloudAuditConnector
 from app.connectors.gcp_pubsub import GCPPubSubConnector
 from app.connectors.gcp_scc import GCPSCCConnector
@@ -165,6 +166,7 @@ _CONNECTOR_CLASSES: tuple[type[BaseConnector], ...] = (
     ExabeamConnector,
     FalcoConnector,
     FleetDMConnector,
+    FortiGateConnector,
     GCPCloudAuditConnector,
     GCPPubSubConnector,
     GCPSCCConnector,
@@ -304,6 +306,7 @@ __all__ = [
     "FalcoConnector",
     "Field",
     "FleetDMConnector",
+    "FortiGateConnector",
     "GCPCloudAuditConnector",
     "GCPSCCConnector",
     "GitHubConnector",

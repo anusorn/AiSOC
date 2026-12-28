@@ -46,6 +46,7 @@ from app.clients.factories import (
     _okta_client,
     _panos_client,
     _s1_client,
+    _wazuh_client,
 )
 from app.models.action import ActionType
 
@@ -122,6 +123,8 @@ async def _reverse_block_ip(target: str, params: dict[str, Any]) -> RollbackResu
     if cf is not None and params.get("cf_rule_id") and params.get("cf_zone_id"):
         await cf.unblock_ip_zone(params["cf_rule_id"], params["cf_zone_id"])
         return RollbackResult(True, True, False, "cloudflare", f"unblocked {target}")
+    if _wazuh_client(params) is not None:
+        return RollbackResult(True, False, False, "wazuh", "Wazuh cannot lift a block on request; its agents remove it when it expires")
     return RollbackResult(True, False, True, None, "no firewall credentials — unblock simulated")
 
 

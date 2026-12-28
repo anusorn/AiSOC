@@ -148,14 +148,33 @@ reason = "Generated from services/connectors/** and the connector-derived API mo
 paths = [
   "Makefile",
   "README.md",
+  ".env.example",
   "docs/wazuh-docker.md",
-  "infra/compose/docker-compose.wazuh.yml",
+  "docs/soc-lab.md",
+  "docs/fortigate-block.md",
+  "infra/compose/docker-compose.*.yml",
   "infra/compose/wazuh/**",
   "scripts/wazuh_stack.py",
+  "scripts/soc_addons.py",
+  "scripts/fortigate_sim.py",
   "tests/test_wazuh_stack.py",
+  "tests/test_fortigate_sim.py",
 ]
 names = ["Wazuh"]
 reason = "The bundled Wazuh stack and the commands that start and connect it. An operator has to be told which product they are installing."
+
+[[allow]]
+paths = [
+  "docs/audit/executor-arms.json",
+  "docs/security/connector-least-privilege.md",
+  "playbooks/packs/v1/network-containment/block-outside-ip-*.playbook.json",
+  "services/agents/app/playbook/packs/v1/network-containment/block-outside-ip-*.playbook.json",
+  "services/agents/tests/test_playbook_approval_creation.py",
+  "services/actions/**",
+  "services/api/app/data/connector_permission_contracts.json",
+]
+names = ["Wazuh"]
+reason = "The address block sent through Wazuh: its client, the playbook that asks for it and the permissions its account needs. A person approving a block has to be told where it lands."
 
 [[allow]]
 paths = ["plugins/*/plugin.yaml"]
